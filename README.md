@@ -1,10 +1,11 @@
-<h1 align="center"><img src="docs/icon.png" width="48" height="48" alt=""> 知词拼音 · Zhici</h1>
+<h1 align="center"><img src="docs/icon.png" width="48" height="48" alt=""> EigenType · 知词拼音</h1>
+<p align="center"><em>Offline Pinyin for macOS that learns your vocabulary.</em></p>
 
 <p align="center"><strong>让 Mac 记住你的用词习惯。常写的专业词，不用每次都拆开选。</strong></p>
 <p align="center">自动学习新词和常用搭配 · 结合上下文推荐同音词 · 离线输入，个人词库只留在本机</p>
 
 <p align="center">
-  <a href="https://github.com/YMNY722/Zhici/releases/download/v1.6.0/Zhici-1.6.0-macOS-arm64.dmg"><strong>下载知词拼音 1.6.0</strong></a> ·
+  <a href="https://github.com/YMNY722/Zhici/releases/download/v1.6.0/Zhici-1.6.0-macOS-arm64.dmg"><strong>下载 EigenType 1.6.0</strong></a> ·
   <a href="#安装与启用">安装指南</a> ·
   <a href="#数据与隐私">数据与隐私</a> ·
   <a href="https://github.com/YMNY722/Zhici/releases">所有版本</a>
@@ -39,6 +40,8 @@
 论文已经写了一半？把方法或实验段落粘贴进「从文字学习」，勾选要保留的术语，之后就能用拼音调出。[查看具体操作](#让它学习已经写好的文字)
 
 ## 安装与启用
+
+EigenType 的中文名是「知词拼音」。在 Mac 的应用列表和输入法菜单里，搜索「知词拼音」即可找到它。
 
 1. 确认「关于本机」中显示的是 Apple 芯片。当前安装包面向 macOS 13 及以上版本，暂未提供 Intel 版。
 2. [下载安装包](https://github.com/YMNY722/Zhici/releases/download/v1.6.0/Zhici-1.6.0-macOS-arm64.dmg)，双击磁盘映像，打开里面的「知词拼音」。
@@ -164,6 +167,6 @@ cd Zhici
 
 ## 开源许可与致谢
 
-知词拼音的原创代码和资源采用 [GNU GPL 第 3 版（GPL-3.0-only）](LICENSE)。第三方组件沿用各自的许可，原始声明见 [Vendor/Licenses](Vendor/Licenses)。
+EigenType（知词拼音）的原创代码和资源采用 [GNU GPL 第 3 版（GPL-3.0-only）](LICENSE)。第三方组件沿用各自的许可，原始声明见 [Vendor/Licenses](Vendor/Licenses)。
 
 感谢 [librime](https://github.com/rime/librime) 提供拼音解码引擎，[雾凇拼音](https://github.com/iDvel/rime-ice) 提供基础词典及中英文数据，[五笔画](https://github.com/rime/rime-stroke) 和 [部件拆字字典](https://github.com/mirtlecn/rime_radical_pinyin) 提供辅助输入数据。

@@ -13,7 +13,7 @@ struct ZhiciCenter: App {
     @NSApplicationDelegateAdaptor(SelectionService.self) private var service
     private var center:Center { service.center }
     var body: some Scene {
-        Window("知词拼音",id:"center") {
+        Window("EigenType · 知词拼音",id:"center") {
             RootView().environmentObject(center)
                 .frame(minWidth:800,idealWidth:866,minHeight:590,idealHeight:622)
                 .tint(jade)
@@ -43,10 +43,10 @@ struct RootView:View {
                 HStack(spacing:7) {
                     Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:45,height:45)
                     VStack(alignment:.leading,spacing:4) {
-                        Text("知词拼音").font(.system(size:16,weight:.semibold))
+                        Text("EigenType").font(.system(size:16,weight:.semibold))
                         HStack(spacing:5) {
                             Circle().fill(center.ready ? jade:Color.secondary).frame(width:6,height:6)
-                            Text(center.statusText).font(.system(size:11)).foregroundStyle(.secondary)
+                            Text("知词拼音 · \(center.statusText)").font(.system(size:11)).foregroundStyle(.secondary)
                         }
                     }
                 }.padding(.top,37).padding(.bottom,21).padding(.leading,5)

@@ -191,7 +191,7 @@ struct HelpView: View {
                     }.padding(.vertical,11)
                     Divider()
                     HStack {
-                        Text("知词拼音 \(Location.build) · Apple 芯片").font(.callout).foregroundStyle(.secondary)
+                        Text("EigenType · 知词拼音 \(Location.build) · Apple 芯片").font(.callout).foregroundStyle(.secondary)
                         Spacer()
                         Button("开源组件") {
                             if let dir = Bundle.main.resourceURL?.appendingPathComponent("Licenses") { NSWorkspace.shared.open(dir) }
