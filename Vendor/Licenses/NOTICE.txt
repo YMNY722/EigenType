@@ -1,7 +1,7 @@
 EigenType
 Copyright (c) 2026 YMNY722 and EigenType contributors
 Original code and assets are distributed under GPL-3.0-only. See EigenType-GPL.txt.
-Source and build scripts https://github.com/YMNY722/Zhici
+Source and build scripts https://github.com/YMNY722/EigenType
 
 librime 1.19.0 — BSD-3-Clause
 RIME Developers. See librime.txt.

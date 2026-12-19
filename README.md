@@ -5,10 +5,10 @@
 <p align="center">自动学习新词和常用搭配 · 结合上下文推荐同音词 · 离线输入，个人词库只留在本机</p>
 
 <p align="center">
-  <a href="https://github.com/YMNY722/Zhici/releases/download/v1.6.1/EigenType-1.6.1-macOS-arm64.dmg"><strong>下载 EigenType 1.6.1</strong></a> ·
+  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.6.1/EigenType-1.6.1-macOS-arm64.dmg"><strong>下载 EigenType 1.6.1</strong></a> ·
   <a href="#安装与启用">安装指南</a> ·
   <a href="#数据与隐私">数据与隐私</a> ·
-  <a href="https://github.com/YMNY722/Zhici/releases">所有版本</a>
+  <a href="https://github.com/YMNY722/EigenType/releases">所有版本</a>
   <br><sub>Apple 芯片 Mac · macOS 13 及以上 · 无需注册 · GPL-3.0-only 开源</sub>
 </p>
 
@@ -44,7 +44,7 @@
 ## 安装与启用
 
 1. 确认「关于本机」中显示的是 Apple 芯片。当前安装包面向 macOS 13 及以上版本，暂未提供 Intel 版。
-2. [下载安装包](https://github.com/YMNY722/Zhici/releases/download/v1.6.1/EigenType-1.6.1-macOS-arm64.dmg)，双击磁盘映像，打开里面的「EigenType」。
+2. [下载安装包](https://github.com/YMNY722/EigenType/releases/download/v1.6.1/EigenType-1.6.1-macOS-arm64.dmg)，双击磁盘映像，打开里面的「EigenType」。
 3. 点击 **安装到这台 Mac**。EigenType 会将设置应用和输入法安装到当前用户目录。若出现「启用输入法」，再点击一次。
 4. 在屏幕右上角的输入法菜单选择 **EigenType**，也可以在设置应用中点击「切换到 EigenType」。打开「文本编辑」或设置页的试打框，输入 `nihao` 并按空格确认。
 
@@ -146,7 +146,7 @@ EigenType 作为独立输入源与苹果简体拼音、ABC 等输入源共存。
 在 Apple 芯片 Mac 上使用原生终端，准备好 Xcode 命令行工具、Swift 编译器和 Python 3。首次构建会从 [librime 官方发行页](https://github.com/rime/librime/releases/tag/1.19.0) 下载 1.19.0 的 macOS 通用二进制包，基础词典源码随仓库提供。
 
 ```bash
-git clone https://github.com/YMNY722/Zhici.git EigenType
+git clone https://github.com/YMNY722/EigenType.git
 cd EigenType
 ./build.sh
 ```
@@ -165,7 +165,7 @@ cd EigenType
 
 ## 反馈与贡献
 
-欢迎在 [Issues](https://github.com/YMNY722/Zhici/issues) 提交复现步骤、建议或词库改进。遇到排序问题时，附上 macOS 版本、使用的应用、输入的拼音、当前首选和期望候选即可。请用虚构例句复现，避免上传私人对话、未公开的项目资料或个人词库。
+欢迎在 [Issues](https://github.com/YMNY722/EigenType/issues) 提交复现步骤、建议或词库改进。遇到排序问题时，附上 macOS 版本、使用的应用、输入的拼音、当前首选和期望候选即可。请用虚构例句复现，避免上传私人对话、未公开的项目资料或个人词库。
 
 ## 开源许可与致谢
 
