@@ -1,34 +1,36 @@
-<p align="center">
-  <img src="docs/icon.png" width="104" height="104" alt="知词拼音图标">
-</p>
+<h1 align="center"><img src="docs/icon.png" width="48" height="48" alt=""> 知词拼音 · Zhici</h1>
 
-<h1 align="center">知词拼音 · Zhici</h1>
-<p align="center"><strong>第一次分开选，下次连起来打。</strong></p>
-<p align="center">一款在 Mac 上学习个人用词习惯的离线中文输入法。</p>
+<p align="center"><strong>让 Mac 记住你的用词习惯。常写的专业词，不用每次都拆开选。</strong></p>
+<p align="center">自动学习新词和常用搭配 · 结合上下文推荐同音词 · 离线输入，个人词库只留在本机</p>
+
 <p align="center">
-  <a href="https://github.com/YMNY722/Zhici/releases/download/v1.6.0/Zhici-1.6.0-macOS-arm64.dmg"><strong>下载 1.6.0 安装包</strong></a> ·
-  <a href="https://github.com/YMNY722/Zhici/releases">所有版本</a> ·
-  <a href="#安装与启用">安装说明</a> ·
+  <a href="https://github.com/YMNY722/Zhici/releases/download/v1.6.0/Zhici-1.6.0-macOS-arm64.dmg"><strong>下载知词拼音 1.6.0</strong></a> ·
+  <a href="#安装与启用">安装指南</a> ·
   <a href="#数据与隐私">数据与隐私</a> ·
-  <a href="LICENSE">GPL-3.0-only</a>
+  <a href="https://github.com/YMNY722/Zhici/releases">所有版本</a>
+  <br><sub>Apple 芯片 Mac · macOS 13 及以上 · 无需注册 · GPL-3.0-only 开源</sub>
 </p>
-<p align="center">Apple 芯片 Mac · macOS 13 及以上 · 无需注册 · 输入时无需联网</p>
 
-## 知词能帮你少做什么
+## 第一次拆开选，下次只打四个字母
 
-写论文、做项目或回工作消息时，最费事的往往是同一个新词每天都要拆开选。知词会记住你确认过的词、它们常出现的顺序，以及你最近更常用哪种写法。换个话题，同一串拼音也可以有不同的首选。
+假设你给论文里的新方法取名叫「飞云算子」。第一次写时，先选「飞云」，再选「算子」。**不用手动加词**，下次输入 `fysz`，知词就把「飞云算子」排到了第一位。
 
-**试试给一个新算法起名叫“飞云算子”。** 在空白个人词库里输入 `fysz`，这次实测首选是“敷衍塞责”。连续选一次“飞云”和“算子”后，再打同样四个字母，首选变成了“飞云算子”。重新打开词库后，这个词仍然在。
+| 第一次输入 `fysz` | 连续选过「飞云」和「算子」后，再输入 `fysz` |
+| :---: | :---: |
+| <img src="docs/before-learning.png" width="460" alt="空白个人词库中，fysz 的首选是敷衍塞责"> | <img src="docs/after-learning.png" width="460" alt="学习后，fysz 的首选变成了飞云算子，标记为常用表达"> |
 
-| 场景 | 你怎么输入 | 知词怎么帮忙 |
+这组候选来自知词 1.6.0 的实际输入引擎。重新打开词库后，「飞云算子」仍然能用简拼调出。每个人从空白个人词库开始，常选的词、最近的用法和前后搭配都会影响排序。有些搭配需要重复几次才会被记住。
+
+## 写论文、回消息，同一串拼音也能有不同的首选
+
+| 你在做什么 | 试试这样打 | 知词的候选 |
 | --- | --- | --- |
-| 反复输入新名词 | 分别确认“飞云”和“算子”，再打 `fysz` | 将“飞云算子”排到前面，支持首字母和全拼 |
-| 同音词跟着语境变 | “数学”后打 `gongshi`，再试“达成”后打 `gongshi` | 前者优先推荐“公式”，后者优先推荐“共识” |
-| 漏了一个字母 | `bidaxio` | 首选提供标有“纠错”的“比大小”，仍可选择其他结果 |
-| 中英文混输 | `nba` | 候选同时提供 `NBA` 和 `nba`，直接按回车保留原文 |
-| 已经写完一段文字 | 选中段落，或粘贴到「从文字学习」 | 提取术语和常用表达，可以逐项决定要保留哪些 |
+| 写推导 | 「数学」后输入 `gongshi` | **公式** |
+| 记会议结论 | 「达成」后输入 `gongshi` | **共识** |
+| 打快了，漏掉一个字母 | `bidaxio` | **比大小**，带「纠错」标记，仍可改选 |
+| 聊球赛，想保留英文缩写 | `nba` | **NBA** 和 **nba** 都能选，直接按回车保留原文 |
 
-前四行来自 1.6.0 在独立词库中的示例。你的历史选择、置顶词和当前应用能提供的上下文都会影响实际排序。
+已经写好的文字也能用来学习。把一段文字粘贴进「从文字学习」，勾选要记住的术语和表达，之后就可以用拼音调出。[查看具体操作](#让它学习已经写好的文字)
 
 <p align="center">
   <img src="docs/candidates.gif" width="600" alt="达成之后输入 gong shi，首选共识。按下方向键展开候选，用方向键移动高亮，再收回单行。">
