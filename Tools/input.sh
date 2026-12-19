@@ -6,7 +6,7 @@ build=.build
 app="$build/EigenTypeInput.app/Contents"
 res="$app/Resources"
 mkdir -p "$app/"{MacOS,Frameworks} "$res/Rime/build" "$res/zh-Hans.lproj" "$res/en.lproj"
-if [[ ! -f .build/AppIcon.icns || Tools/icons.swift -nt .build/AppIcon.icns ]]; then
+if [[ ! -f .build/AppIcon.icns || ! -f .build/MenuIcon.pdf || Tools/icons.swift -nt .build/AppIcon.icns || Assets/EigenType.png -nt .build/AppIcon.icns ]]; then
   swift Tools/icons.swift
   iconutil -c icns .build/AppIcon.iconset -o .build/AppIcon.icns
 fi
