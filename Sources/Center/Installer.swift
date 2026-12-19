@@ -53,30 +53,45 @@ enum Installer {
 
     static func install(_ archive:URL, copyCenter: Bool = false) throws {
         let fm = FileManager.default
-        let temp = fm.temporaryDirectory.appendingPathComponent("Zhici-" + UUID().uuidString,isDirectory:true)
+        let temp = fm.temporaryDirectory.appendingPathComponent("EigenType-" + UUID().uuidString,isDirectory:true)
         try fm.createDirectory(at:temp,withIntermediateDirectories:true)
         defer { try? fm.removeItem(at:temp) }
-        if copyCenter && Bundle.main.bundleURL.standardizedFileURL != Location.center.standardizedFileURL {
-            try fm.createDirectory(at:Location.center.deletingLastPathComponent(),withIntermediateDirectories:true)
-            let staged = temp.appendingPathComponent("ZhiciCenter.app")
-            try fm.copyItem(at:Bundle.main.bundleURL,to:staged)
-            try replace(staged,at:Location.center,id:centerID)
-        }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath:"/usr/bin/ditto")
         proc.arguments = ["-x","-k",archive.path,temp.path]
         try proc.run(); proc.waitUntilExit()
         guard proc.terminationStatus == 0 else { throw Issue("未能展开安装包。") }
         try fm.createDirectory(at:Location.input.deletingLastPathComponent(),withIntermediateDirectories:true)
-        let next = temp.appendingPathComponent("ZhiciInput.app")
+        let next = temp.appendingPathComponent("EigenTypeInput.app")
         try checkID(next,bundle)
         if fm.fileExists(atPath:Location.input.path) {
             try checkID(Location.input,bundle)
-            if status() == .selected { throw Issue("请先切换到 ABC 或其他输入法，再更新知词。") }
+            if status() == .selected { throw Issue("请先切换到 ABC 或其他输入法，再更新 EigenType。") }
             stop()
+        }
+        if copyCenter && Bundle.main.bundleURL.standardizedFileURL != Location.center.standardizedFileURL {
+            let staged = temp.appendingPathComponent("EigenType.app")
+            try fm.copyItem(at:Bundle.main.bundleURL,to:staged)
+            try installCenter(staged)
         }
         try replace(next,at:Location.input,id:bundle)
         try enable()
+    }
+    static func installCenter(_ staged:URL) throws {
+        let fm = FileManager.default
+        try checkID(staged,centerID)
+        let target = Location.center
+        let folder = target.deletingLastPathComponent()
+        try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+        // Upgrade only our previous settings app, matched by its bundle identity.
+        if !fm.fileExists(atPath:target.path),
+           let previous = try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil).first(where: { url in
+               guard url.pathExtension == "app", let old = Bundle(url:url) else { return false }
+               return old.bundleIdentifier == centerID && old.executableURL?.lastPathComponent == "ZhiciCenter"
+           }) {
+            try fm.moveItem(at:previous,to:target)
+        }
+        try replace(staged,at:target,id:centerID)
     }
     private static func replace(_ next:URL,at destination:URL,id:String) throws {
         let fm = FileManager.default
@@ -92,7 +107,7 @@ enum Installer {
     }
     static func uninstall() throws {
         try checkID(Location.input,bundle)
-        guard status() != .selected else { throw Issue("请先切换到其他输入法，再移除知词。") }
+        guard status() != .selected else { throw Issue("请先切换到其他输入法，再移除 EigenType。") }
         if let child = source(mode), enabled(child) { _ = TISDisableInputSource(child) }
         if let parent = source(bundle), enabled(parent) { _ = TISDisableInputSource(parent) }
         stop()

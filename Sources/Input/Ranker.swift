@@ -121,7 +121,11 @@ final class Ranker {
         let chineseInput = raw == code && raw.allSatisfy(\.isRoman)
         let useContext = options.contextual && !options.privateMode
         let context = useContext ? (surrounding.isEmpty ? Surroundings(left:previous) : surrounding) : Surroundings()
-        let exact = chineseInput && (options.correction || useContext) && code.count>=3 ? spell.readings(code):[]
+        let exact = chineseInput && code.count >= 3 ? spell.readings(code) : []
+        let spelled = raw == letters && raw.allSatisfy { $0.isRoman || $0 == "'" }
+            && (!exact.isEmpty || spell.fullySpelled(preedit,han:base.first ?? ""))
+        var customKeys = Set<String>()
+        var chosenMixes = Set<String>()
         var abbreviation = false
         if options.english, let word = english[code], code.count > 1 {
             let mixed = word.contains(where: \.isHan)
@@ -151,6 +155,8 @@ final class Ranker {
             }
             for hit in db.matches(code,previous:previous) {
                 let w = hit.word
+                if w.kind == 2 || hit.source == 3 || w.pinned { customKeys.insert(w.text) }
+                if w.picks > 0 && spelled { chosenMixes.insert(w.text) }
                 let days = max(0,time - w.updated) / 86400
                 let frequency = min(18,log2(1+Double(w.uses))*4)
                 let deliberate = min(14,Double(w.picks)*6)
@@ -247,9 +253,27 @@ final class Ranker {
             if aligned, let assembled = chinesePhrase(syllables,characters,custom:custom,context:context) {
                 pool.append(assembled)
             }
-            if var mixed = mixedPhrase(letters,custom:custom) {
+            if (!spelled || exact.isEmpty), var mixed = mixedPhrase(letters,custom:custom) {
                 if raw != letters && mixed.text.contains(where:{ $0.isHan }) { mixed.score = 147 }
                 pool.append(mixed)
+            }
+        }
+        if spelled {
+            // Apply the same rule to generated, memorized and contextual results.
+            // A known acronym alone is not evidence for breaking a Chinese word.
+            pool = pool.compactMap { item in
+                guard item.origin != .system, item.origin != .pinned, !customKeys.contains(item.text),
+                      item.text.contains(where: \.isRoman) else { return item }
+                let han = item.text.filter(\.isHan)
+                if !han.isEmpty {
+                    // Keep natural technical combinations such as GAN模型 when
+                    // there is no dictionary word for the complete spelling.
+                    if chineseInput && exact.isEmpty && isTechnicalWord(han) { return item }
+                    if !chosenMixes.contains(item.text) { return nil }
+                }
+                var alternative = item
+                alternative.score = min(item.score, 92)
+                return alternative
             }
         }
         var seen = Set<String>()
@@ -319,6 +343,10 @@ final class Ranker {
         return Choice(text:String(output),origin:personal ? .learned:.domain,score:108)
     }
 
+    private func isTechnicalWord(_ han:String) -> Bool {
+        han.count >= 2 && (Vocabulary.technicalEndings.contains(han) || (options.professional && known.contains(han)))
+    }
+
     private func mixedPhrase(_ key: String,custom:[String:String]) -> Choice? {
         let chars = Array(key)
         guard chars.count >= 6 else { return nil }
@@ -334,9 +362,10 @@ final class Ranker {
                 })?.text : nil
                 guard let technical = userTerm ?? builtIn else { continue }
                 let pinyin = startsWith ? String(chars.dropFirst(n)) : String(chars.dropLast(n))
-                if let han = ZCChoices(pinyin,0,1).first, ZCConsumed(pinyin,0) == pinyin.count,
+                if let han = ZCChoices(pinyin,0,1).first, han.allSatisfy(\.isHan), ZCConsumed(pinyin,0) == pinyin.count,
                    Spelling(han).full == pinyin {
-                    return Choice(text:startsWith ? technical + han : han + technical,origin:userTerm == nil ? .domain:.learned,score:109)
+                    let name = startsWith ? technical + han : han + technical
+                    return Choice(text:name,origin:userTerm == nil ? .domain:.learned,score:isTechnicalWord(han) ? 114:109)
                 }
             }
         }

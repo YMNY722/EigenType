@@ -28,7 +28,7 @@ struct DictionaryView: View {
                 VStack(spacing:13) {
                     Image(systemName:"character.book.closed").font(.system(size:32)).foregroundStyle(jade)
                     Text(center.total == 0 ? "还没有个人词条" : "没有匹配的词条").font(.headline)
-                    Text(center.total == 0 ? "用知词拼音选词后，记住的词会出现在这里。" : "试试其他拼音或分类。")
+                    Text(center.total == 0 ? "用 EigenType 选词后，记住的词会出现在这里。" : "试试其他拼音或分类。")
                         .foregroundStyle(.secondary)
                     if center.total == 0 {
                         Button("添加第一个词") { center.edit() }.buttonStyle(.bordered)
@@ -148,14 +148,14 @@ struct HelpView: View {
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:15) {
-                Text("怎样让知词记住一个新词").font(.headline)
+                Text("怎样让 EigenType 记住一个新词").font(.headline)
                 Card {
                     VStack(alignment:.leading,spacing:9) {
                         Text("连续选中「稀疏」和「矩阵」，中间不另加空格或标点。再输入 xsjz，看看「稀疏矩阵」的排序。也可以先选「策略」和「蒸馏」，再试 clzl。")
                         Text("英文缩写保留常用大小写。输入 llm 可选 LLM，直接按回车则输入小写原文。")
                         Text("输入框按音节显示拼音，空格仅用于显示。标有「纠错」的词可以用空格确认，其他候选仍可选。")
-                        Text("分开选过的词马上可以连打。遇到标点、回车或停顿约一秒，知词还会在后台提取术语和常用表达。")
-                        Text("选中文字后，可从应用的「服务」菜单点「用知词学习所选文字」，或粘贴到「从文字学习」中勾选片段。知词输入法菜单中的「学习选中文字」会直接提取并记住词语。")
+                        Text("分开选过的词马上可以连打。遇到标点、回车或停顿约一秒，EigenType 还会在后台提取术语和常用表达。")
+                        Text("选中文字后，可从应用的「服务」菜单点「用 EigenType 学习所选文字」，或粘贴到「从文字学习」中勾选片段。EigenType 输入法菜单中的「学习选中文字」会直接提取并记住词语。")
                         Text("遇到不想保留的词，在个人词库中点右侧菜单即可忘记。")
                             .foregroundStyle(.secondary)
                     }.fixedSize(horizontal:false,vertical:true).lineSpacing(3).padding(.vertical,10)
@@ -191,14 +191,14 @@ struct HelpView: View {
                     }.padding(.vertical,11)
                     Divider()
                     HStack {
-                        Text("EigenType · 知词拼音 \(Location.build) · Apple 芯片").font(.callout).foregroundStyle(.secondary)
+                        Text("EigenType \(Location.build) · Apple 芯片").font(.callout).foregroundStyle(.secondary)
                         Spacer()
                         Button("开源组件") {
                             if let dir = Bundle.main.resourceURL?.appendingPathComponent("Licenses") { NSWorkspace.shared.open(dir) }
                         }.buttonStyle(.link)
                     }.padding(.vertical,11)
                 }
-                Text("知词使用本机词库，不上传输入内容。若某个已打开的应用无法输入，先重新打开该应用。")
+                Text("EigenType 使用本机词库，不上传输入内容。若某个已打开的应用无法输入，先重新打开该应用。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }.padding(1)
         }
@@ -206,7 +206,7 @@ struct HelpView: View {
             Button("取消",role:.cancel) { }
             Button("清空",role:.destructive) { center.db.clear(); center.notify() }
         } message: { Text("会删除所有手动词条、自动术语和选词记忆，此操作无法撤销。") }
-        .alert("移除知词拼音？",isPresented:$remove) {
+        .alert("移除 EigenType？",isPresented:$remove) {
             Button("取消",role:.cancel) { }
             Button("移除",role:.destructive) {
                 do { try Installer.uninstall(); center.refresh() }

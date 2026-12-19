@@ -405,7 +405,7 @@ final class ZhiciInputController: IMKInputController {
     }
     override func menu() -> NSMenu! {
         let m = NSMenu()
-        m.addItem(withTitle:"知词拼音设置与个人词库…",action:#selector(showCenter(_:)),keyEquivalent:"")
+        m.addItem(withTitle:"EigenType 设置与个人词库…",action:#selector(showCenter(_:)),keyEquivalent:"")
         m.addItem(withTitle:"学习选中文字",action:#selector(learnSelection(_:)),keyEquivalent:"")
         let priv = m.addItem(withTitle:"隐私模式",action:#selector(togglePrivacy(_:)),keyEquivalent:"")
         priv.state = ranker.options.privateMode ? .on : .off

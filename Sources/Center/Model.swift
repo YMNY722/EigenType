@@ -70,12 +70,20 @@ enum SectionID: String, CaseIterable, Identifiable {
         case .selected: return "正在使用"
         }
     }
+    private var needsUpdate: Bool {
+        guard installed, let info = NSDictionary(contentsOf:Location.input.appendingPathComponent("Contents/Info.plist")),
+              info["CFBundleIdentifier"] as? String == Installer.bundle,
+              let present = info["CFBundleVersion"] as? String,
+              let current = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String else { return false }
+        return present.compare(current,options:.numeric) == .orderedAscending
+    }
     var actionText: String {
         if busy { return "正在安装…" }
+        if needsUpdate { return "更新到 \(Location.build)" }
         switch status {
         case .missing: return "安装到这台 Mac"
         case .registered: return "启用输入法"
-        case .ready: return "切换到知词"
+        case .ready: return "切换到 EigenType"
         case .selected: return "正在使用"
         }
     }
@@ -102,15 +110,16 @@ enum SectionID: String, CaseIterable, Identifiable {
     }
     func perform(_ force:Bool = false) {
         notice = ""
-        if !force && ready {
-            if status == .ready && !Installer.select() { notice = "请从屏幕右上角的输入法菜单选择「知词拼音」。" }
+        let reinstall = force || needsUpdate
+        if !reinstall && ready {
+            if status == .ready && !Installer.select() { notice = "请从屏幕右上角的输入法菜单选择「EigenType」。" }
             DispatchQueue.main.asyncAfter(deadline:.now()+0.3) { self.refresh() }
             return
         }
         busy = true
         DispatchQueue.main.async {
             do {
-                if self.status == .missing || force {
+                if self.status == .missing || reinstall {
                     guard let archive = Bundle.main.url(forResource:"Input",withExtension:"zip") else {
                         throw Installer.Issue("安装包缺少输入法文件。")
                     }
@@ -120,7 +129,7 @@ enum SectionID: String, CaseIterable, Identifiable {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.8) {
                 self.busy = false; self.refresh()
                 if !self.ready && self.error.isEmpty {
-                    self.notice = "在系统键盘设置中选择「输入法」→「编辑」→「＋」，添加知词拼音。"
+                    self.notice = "在系统键盘设置中选择「输入法」→「编辑」→「＋」，添加 EigenType。"
                 }
             }
         }
@@ -150,7 +159,7 @@ enum SectionID: String, CaseIterable, Identifiable {
     }
     func saveTerms() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "知词个人词库.txt"
+        panel.nameFieldStringValue = "EigenType 个人词库.txt"
         panel.allowedContentTypes = [.plainText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {

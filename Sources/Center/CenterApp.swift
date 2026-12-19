@@ -13,7 +13,7 @@ struct ZhiciCenter: App {
     @NSApplicationDelegateAdaptor(SelectionService.self) private var service
     private var center:Center { service.center }
     var body: some Scene {
-        Window("EigenType · 知词拼音",id:"center") {
+        Window("EigenType",id:"center") {
             RootView().environmentObject(center)
                 .frame(minWidth:800,idealWidth:866,minHeight:590,idealHeight:622)
                 .tint(jade)
@@ -21,7 +21,7 @@ struct ZhiciCenter: App {
                 .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in center.refresh() }
                 .onReceive(DistributedNotificationCenter.default().publisher(for: Location.changed)) { _ in center.refresh() }
                 .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String))) { _ in center.refresh() }
-                .alert("知词拼音",isPresented:Binding(get:{ !center.error.isEmpty },set:{ if !$0 { center.error = "" } })) {
+                .alert("EigenType",isPresented:Binding(get:{ !center.error.isEmpty },set:{ if !$0 { center.error = "" } })) {
                     Button("好") { center.error = "" }
                 } message: { Text(center.error) }
         }
@@ -46,7 +46,7 @@ struct RootView:View {
                         Text("EigenType").font(.system(size:16,weight:.semibold))
                         HStack(spacing:5) {
                             Circle().fill(center.ready ? jade:Color.secondary).frame(width:6,height:6)
-                            Text("知词拼音 · \(center.statusText)").font(.system(size:11)).foregroundStyle(.secondary)
+                            Text(center.statusText).font(.system(size:11)).foregroundStyle(.secondary)
                         }
                     }
                 }.padding(.top,37).padding(.bottom,21).padding(.leading,5)
@@ -156,7 +156,7 @@ struct GeneralView: View {
                         Spacer()
                         if !sample.isEmpty { Button("清空") { sample = "" }.buttonStyle(.link) }
                     }
-                    Text(center.ready ? "按 ← → 切换候选，↓ 展开，空格确认。分开选过的词，下次可以连起来打。" : "安装后，在屏幕右上角的输入法菜单中选择「知词拼音」。")
+                    Text(center.ready ? "按 ← → 切换候选，↓ 展开，空格确认。分开选过的词，下次可以连起来打。" : "安装后，在屏幕右上角的输入法菜单中选择「EigenType」。")
                         .font(.system(size:12.5)).foregroundStyle(.secondary)
                     TextField("在这里试打，空格确认选词",text:$sample)
                         .textFieldStyle(.plain).font(.system(size:16)).padding(12)
@@ -187,7 +187,7 @@ struct GeneralView: View {
                 }
                 Text("键盘").font(.headline).padding(.top,1)
                 Card {
-                    SettingRow("轻按 Shift 切换中英文","默认遵循系统切换方式。开启后，在知词中可轻按 Shift 切换。",center.bind("shiftSwitch",\.shiftSwitch))
+                    SettingRow("轻按 Shift 切换中英文","默认遵循系统切换方式。开启后，在 EigenType 中可轻按 Shift 切换。",center.bind("shiftSwitch",\.shiftSwitch))
                     Divider()
                     SettingRow("中文标点","",center.bind("punctuation",\.punctuation))
                     Divider()

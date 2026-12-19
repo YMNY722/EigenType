@@ -361,8 +361,6 @@ softmax
 logits
 loss
 gradient
-知词
-知词拼音
 EigenType
 个人词库
 笔画输入

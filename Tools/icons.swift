@@ -2,11 +2,24 @@ import AppKit
 let base = URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent(".build")
 let iconset = base.appendingPathComponent("AppIcon.iconset")
 try FileManager.default.createDirectory(at:iconset,withIntermediateDirectories:true)
-func text(_ label:String, size:CGFloat, at center:NSPoint, color:NSColor) {
-    let font = NSFont(name:"PingFangSC-Semibold",size:size) ?? NSFont.systemFont(ofSize:size,weight:.bold)
-    let a:NSAttributedString = NSAttributedString(string:label,attributes:[.font:font,.foregroundColor:color])
-    let b = a.size()
-    a.draw(at: NSPoint(x:center.x-b.width/2,y:center.y-b.height/2+size*0.026))
+func monogram(_ rect:NSRect, color:NSColor) {
+    NSGraphicsContext.saveGraphicsState()
+    let context = NSGraphicsContext.current!.cgContext
+    context.translateBy(x:rect.minX,y:rect.minY)
+    context.scaleBy(x:rect.width/100,y:rect.height/100)
+    let path = NSBezierPath()
+    path.lineCapStyle = .round
+    path.lineJoinStyle = .round
+    path.lineWidth = 18
+    path.move(to:.init(x:89,y:91))
+    path.line(to:.init(x:12,y:91))
+    path.line(to:.init(x:12,y:9))
+    path.line(to:.init(x:89,y:9))
+    path.move(to:.init(x:12,y:50))
+    path.line(to:.init(x:64,y:50))
+    color.setStroke()
+    path.stroke()
+    NSGraphicsContext.restoreGraphicsState()
 }
 func drawIcon(_ n:Int, _ pixels:Int, _ suffix:String) throws {
     let image = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:pixels,pixelsHigh:pixels,bitsPerSample:8,
@@ -28,7 +41,7 @@ func drawIcon(_ n:Int, _ pixels:Int, _ suffix:String) throws {
     let tip = NSBezierPath()
     tip.move(to:NSPoint(x:306,y:313)); tip.line(to:NSPoint(x:306,y:204))
     tip.line(to:NSPoint(x:475,y:312)); tip.close(); tip.fill()
-    text("知",size:390,at:NSPoint(x:510,y:523),color:NSColor(srgbRed:0.02,green:0.43,blue:0.4,alpha:1))
+    monogram(NSRect(x:379,y:351,width:266,height:330),color:NSColor(srgbRed:0.015,green:0.43,blue:0.40,alpha:1))
     NSGraphicsContext.restoreGraphicsState()
     try image.representation(using:.png,properties:[:])!.write(to:iconset.appendingPathComponent("icon_\(n)x\(n)\(suffix).png"))
 }
@@ -37,6 +50,6 @@ var box = CGRect(x:0,y:0,width:20,height:20)
 let context = CGContext(base.appendingPathComponent("MenuIcon.pdf") as CFURL,mediaBox:&box,nil)!
 context.beginPDFPage(nil)
 NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext:context,flipped:false)
-text("知",size:17.5,at:NSPoint(x:10,y:10),color:.black)
+monogram(NSRect(x:4.5,y:3,width:11,height:14),color:.black)
 NSGraphicsContext.restoreGraphicsState()
 context.endPDFPage(); context.closePDF()

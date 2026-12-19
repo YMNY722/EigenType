@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// macOS invokes this service only when the user sends a selection to Zhici.
+/// macOS invokes this service only when the user sends a selection to EigenType.
 /// Nothing is copied from the general pasteboard.
 @MainActor
 final class SelectionService: NSObject, NSApplicationDelegate {
@@ -14,7 +14,7 @@ final class SelectionService: NSObject, NSApplicationDelegate {
         guard let text = pasteboard.string(forType:.string), !text.isEmpty else { return }
         center.refresh()
         if center.options.privateMode {
-            error.pointee = "知词拼音已开启隐私模式。" as NSString
+            error.pointee = "EigenType 已开启隐私模式。" as NSString
             return
         }
         center.section = .passage

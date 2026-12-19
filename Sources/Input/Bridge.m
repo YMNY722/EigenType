@@ -11,8 +11,8 @@ bool ZCStart(NSString *resources, NSString *state) {
     rime = rime_get_api();
     RIME_STRUCT(RimeTraits, traits);
     traits.app_name = "rime.zhici";
-    traits.distribution_name = "知词拼音";
-    traits.distribution_code_name = "Zhici";
+    traits.distribution_name = "EigenType";
+    traits.distribution_code_name = "EigenType";
     traits.distribution_version = "1.0";
     traits.shared_data_dir = resources.fileSystemRepresentation;
     traits.user_data_dir = state.fileSystemRepresentation;

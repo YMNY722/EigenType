@@ -4,12 +4,17 @@ import SQLite3
 enum Location {
     static let root = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/ZhiciPinyin", isDirectory: true)
-    static let input = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Input Methods/ZhiciInput.app", isDirectory: true)
+    static let input: URL = {
+        let fm = FileManager.default
+        let directory = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Input Methods", isDirectory:true)
+        let registered = directory.appendingPathComponent("ZhiciInput.app", isDirectory:true)
+        // Keep an existing input source registered at its current location.
+        return fm.fileExists(atPath:registered.path) ? registered : directory.appendingPathComponent("EigenTypeInput.app", isDirectory:true)
+    }()
     static let center = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Applications/知词拼音.app", isDirectory: true)
+        .appendingPathComponent("Applications/EigenType.app", isDirectory: true)
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.6.0"
+    static let build = "1.6.1"
 }
 
 extension Character {

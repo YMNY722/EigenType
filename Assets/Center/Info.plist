@@ -5,21 +5,21 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh-Hans</string>
 	<key>CFBundleExecutable</key>
-	<string>ZhiciCenter</string>
+	<string>EigenType</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.ymny722.zhici.center</string>
 	<key>CFBundleName</key>
-	<string>知词拼音</string>
+	<string>EigenType</string>
 	<key>CFBundleDisplayName</key>
-	<string>知词拼音</string>
+	<string>EigenType</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.6.0</string>
+	<string>1.6.1</string>
 	<key>CFBundleVersion</key>
-	<string>160</string>
+	<string>161</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon.icns</string>
 	<key>LSMinimumSystemVersion</key>
@@ -36,12 +36,12 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>用知词学习所选文字</string>
+				<string>用 EigenType 学习所选文字</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>learnPassage</string>
 			<key>NSPortName</key>
-			<string>ZhiciCenter</string>
+			<string>EigenType</string>
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.utf8-plain-text</string>

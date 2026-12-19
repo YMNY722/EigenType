@@ -83,6 +83,13 @@ final class SpellingAid {
         return result
     }
     private func marks(_ count:Int) -> String { Array(repeating:"?",count:count).joined(separator:",") }
+    // Rime also accepts initials. A complete reading must account for every
+    // syllable, so codes like nba and llmmoxing still allow abbreviations.
+    func fullySpelled(_ preedit:String, han:String) -> Bool {
+        let parts = preedit.split { $0 == " " || $0 == "'" }
+        return !parts.isEmpty && parts.count == han.count && han.allSatisfy(\.isHan)
+            && parts.allSatisfy { syllables.contains(Spelling.normalize(String($0))) }
+    }
     func readings(_ code:String) -> [Reading] {
         query("SELECT code,word,weight FROM sound WHERE code=? ORDER BY weight DESC LIMIT 15",keys:[code])
     }

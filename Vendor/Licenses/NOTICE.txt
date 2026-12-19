@@ -1,6 +1,6 @@
-EigenType · 知词拼音
-Copyright (c) 2026 YMNY722 and Zhici contributors
-Original code and assets are distributed under GPL-3.0-only. See Zhici-GPL.txt.
+EigenType
+Copyright (c) 2026 YMNY722 and EigenType contributors
+Original code and assets are distributed under GPL-3.0-only. See EigenType-GPL.txt.
 Source and build scripts https://github.com/YMNY722/Zhici
 
 librime 1.19.0 — BSD-3-Clause
@@ -19,7 +19,7 @@ See rime-stroke.txt and rime-stroke-authors.txt.
 https://github.com/rime/rime-stroke
 
 The source tree retains the upstream dictionary files in Vendor/Data.
-Zhici builds local Rime tables, pronunciation indexes, contextual suggestions
+EigenType builds local Rime tables, pronunciation indexes, contextual suggestions
 and auxiliary lookup tables from those files using the scripts under Tools.
 
 Additional notices for libraries used by the upstream engine and its dependencies
