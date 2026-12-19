@@ -1,0 +1,11 @@
+---
+name: zhici
+version: '1.0'
+sort: by_weight
+use_preset_vocabulary: false
+import_tables:
+  - cn_dicts/8105
+  - cn_dicts/41448
+  - cn_dicts/base
+  - cn_dicts/ext
+...

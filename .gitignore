@@ -1,0 +1,16 @@
+.DS_Store
+.build/
+Release/
+Vendor/lib/
+Vendor/bin/
+Vendor/include/
+*.app/
+*.dmg
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.xcuserstate
+__pycache__/
+.env*

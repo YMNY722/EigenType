@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+  <key>CFBundleExecutable</key><string>ZhiciInput</string>
+  <key>CFBundleIdentifier</key><string>com.ymny722.inputmethod.Zhici</string>
+  <key>CFBundleName</key><string>知词拼音</string>
+  <key>CFBundleDisplayName</key><string>知词拼音</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.6.0</string>
+  <key>CFBundleVersion</key><string>160</string>
+  <key>CFBundleIconFile</key><string>AppIcon.icns</string>
+  <key>LSUIElement</key><true/>
+  <key>LSHasLocalizedDisplayName</key><true/>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>InputMethodConnectionName</key><string>ZhiciPinyin_Public_Connection</string>
+  <key>InputMethodServerControllerClass</key><string>ZhiciInputController</string>
+  <key>TISIntendedLanguage</key><string>zh-Hans</string>
+  <key>TICapsLockLanguageSwitchCapable</key><true/>
+  <key>tsInputMethodCharacterRepertoireKey</key><array><string>Hans</string><string>Latn</string></array>
+  <key>tsInputMethodIconFileKey</key><string>MenuIcon.pdf</string>
+  <key>ComponentInputModeDict</key>
+  <dict>
+    <key>tsInputModeListKey</key>
+    <dict>
+      <key>com.ymny722.inputmethod.Zhici.Hans</key>
+      <dict>
+        <key>tsInputModeDefaultStateKey</key><true/>
+        <key>tsInputModeIsVisibleKey</key><true/>
+        <key>tsInputModePrimaryInScriptKey</key><true/>
+        <key>tsInputModeScriptKey</key><string>smSimpChinese</string>
+        <key>tsInputModeMenuIconFileKey</key><string>MenuIcon.pdf</string>
+        <key>tsInputModePaletteIconFileKey</key><string>MenuIcon.pdf</string>
+        <key>TISIntendedLanguage</key><string>zh-Hans</string>
+      </dict>
+    </dict>
+    <key>tsVisibleInputModeOrderedArrayKey</key>
+    <array><string>com.ymny722.inputmethod.Zhici.Hans</string></array>
+  </dict>
+</dict>
+</plist>

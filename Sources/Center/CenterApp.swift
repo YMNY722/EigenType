@@ -1,0 +1,204 @@
+import SwiftUI
+import Carbon
+
+let jade = Color(nsColor:NSColor(name:nil) { color in
+    if color.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua {
+        return NSColor(srgbRed:0.21,green:0.78,blue:0.69,alpha:1)
+    }
+    return NSColor(srgbRed:0.015,green:0.44,blue:0.39,alpha:1)
+})
+
+@main
+struct ZhiciCenter: App {
+    @NSApplicationDelegateAdaptor(SelectionService.self) private var service
+    private var center:Center { service.center }
+    var body: some Scene {
+        Window("知词拼音",id:"center") {
+            RootView().environmentObject(center)
+                .frame(minWidth:800,idealWidth:866,minHeight:590,idealHeight:622)
+                .tint(jade)
+                .onAppear { center.refresh(); NSApp.activate(ignoringOtherApps:true) }
+                .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in center.refresh() }
+                .onReceive(DistributedNotificationCenter.default().publisher(for: Location.changed)) { _ in center.refresh() }
+                .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String))) { _ in center.refresh() }
+                .alert("知词拼音",isPresented:Binding(get:{ !center.error.isEmpty },set:{ if !$0 { center.error = "" } })) {
+                    Button("好") { center.error = "" }
+                } message: { Text(center.error) }
+        }
+        .defaultSize(width:860,height:662)
+        .windowStyle(.hiddenTitleBar)
+        .commands {
+            CommandGroup(replacing:.newItem) {
+                Button("添加词条") { center.section = .vocabulary; center.edit() }.keyboardShortcut("n")
+            }
+        }
+    }
+}
+
+struct RootView:View {
+    @EnvironmentObject var center:Center
+    var body: some View {
+        HStack(spacing:0) {
+            VStack(alignment:.leading,spacing:6) {
+                HStack(spacing:7) {
+                    Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:45,height:45)
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("知词拼音").font(.system(size:16,weight:.semibold))
+                        HStack(spacing:5) {
+                            Circle().fill(center.ready ? jade:Color.secondary).frame(width:6,height:6)
+                            Text(center.statusText).font(.system(size:11)).foregroundStyle(.secondary)
+                        }
+                    }
+                }.padding(.top,37).padding(.bottom,21).padding(.leading,5)
+                ForEach(SectionID.allCases) { item in
+                    let current = item == center.section
+                    Button {
+                        center.notice = ""; center.section = item; center.refresh()
+                    } label:{
+                        HStack(spacing:10) {
+                            Image(systemName:item.symbol).frame(width:18)
+                            Text(item.rawValue).font(.system(size:13,weight:current ? .semibold:.regular))
+                            Spacer()
+                        }.foregroundStyle(current ? jade:Color.primary)
+                         .padding(.horizontal,13).frame(height:36)
+                         .background(current ? jade.opacity(0.12):Color.clear,in:RoundedRectangle(cornerRadius:8))
+                         .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                Spacer()
+                Label(center.options.privateMode ? "隐私模式已开启":"仅保存在本机",systemImage:center.options.privateMode ? "eye.slash":"lock")
+                    .font(.system(size:11.5)).foregroundStyle(.secondary)
+                    .padding(.leading,11).padding(.bottom,17)
+            }.padding(.horizontal,12).frame(width:183).background(.regularMaterial)
+            Divider()
+            VStack(alignment:.leading,spacing:18) {
+                HStack {
+                    Text(center.section.rawValue).font(.system(size:23,weight:.bold))
+                    Spacer()
+                    if center.section == .general {
+                        if center.status == .selected {
+                            Button("切回苹果简体拼音") {
+                                if !AppleInput.selectPinyin() { Installer.keyboard() }
+                                DispatchQueue.main.asyncAfter(deadline:.now()+0.3) { center.refresh() }
+                            }.controlSize(.large)
+                        }
+                        Button(center.actionText) { center.perform() }
+                            .buttonStyle(.borderedProminent).controlSize(.large)
+                            .disabled(center.busy || center.status == .selected)
+                    } else if center.section == .vocabulary {
+                        Menu {
+                            Button("导入词表…") { center.loadTerms() }
+                            Button("导出词表…") { center.saveTerms() }.disabled(center.total == 0)
+                        } label:{ Image(systemName:"ellipsis.circle").font(.title3) }
+                            .menuStyle(.borderlessButton).fixedSize()
+                        Button { center.edit() } label: { Label("添加词条",systemImage:"plus") }
+                            .controlSize(.large).buttonStyle(.borderedProminent)
+                    }
+                }.frame(height:36)
+                if !center.notice.isEmpty {
+                    HStack {
+                        Text(center.notice).font(.callout)
+                        Spacer()
+                        if !center.ready { Button("键盘设置") { Installer.keyboard() } }
+                        Button { center.notice = "" } label:{ Image(systemName:"xmark") }.buttonStyle(.plain)
+                    }.padding(10).background(jade.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
+                }
+                switch center.section {
+                case .general: GeneralView()
+                case .vocabulary: DictionaryView()
+                case .passage: PassageView()
+                case .help: HelpView()
+                }
+            }.padding(.horizontal,28).padding(.top,34).padding(.bottom,21)
+                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                .background(Color(nsColor:.windowBackgroundColor))
+        }
+        .sheet(isPresented:$center.showEditor) { EditWord(item:center.editing).environmentObject(center) }
+    }
+}
+
+struct Card<Content:View>:View {
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        VStack(alignment:.leading,spacing:0) { content() }
+            .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,16).padding(.vertical,3)
+            .background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:13))
+            .overlay(RoundedRectangle(cornerRadius:13).stroke(Color.primary.opacity(0.08)))
+    }
+}
+
+struct SettingRow: View {
+    let title:String, detail:String
+    @Binding var on:Bool
+    init(_ title:String,_ detail:String,_ on:Binding<Bool>) { self.title=title; self.detail=detail; _on=on }
+    var body: some View {
+        HStack {
+            VStack(alignment:.leading,spacing:4) {
+                Text(title).font(.system(size:13,weight:.medium))
+                if !detail.isEmpty { Text(detail).font(.system(size:11.5)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
+            }
+            Spacer(minLength:6)
+            Toggle(title,isOn:$on).toggleStyle(.switch).controlSize(.small).labelsHidden()
+        }.padding(.vertical,10)
+    }
+}
+
+struct GeneralView: View {
+    @EnvironmentObject var center:Center
+    @State var sample = ""
+    @FocusState private var typing:Bool
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:15) {
+                VStack(alignment:.leading,spacing:10) {
+                    HStack {
+                        Label(center.ready ? "试试拼音" : "开始使用",systemImage:"text.cursor").font(.headline)
+                        Spacer()
+                        if !sample.isEmpty { Button("清空") { sample = "" }.buttonStyle(.link) }
+                    }
+                    Text(center.ready ? "按 ← → 切换候选，↓ 展开，空格确认。分开选过的词，下次可以连起来打。" : "安装后，在屏幕右上角的输入法菜单中选择「知词拼音」。")
+                        .font(.system(size:12.5)).foregroundStyle(.secondary)
+                    TextField("在这里试打，空格确认选词",text:$sample)
+                        .textFieldStyle(.plain).font(.system(size:16)).padding(12)
+                        .background(Color(nsColor:.textBackgroundColor),in:RoundedRectangle(cornerRadius:8))
+                        .overlay(RoundedRectangle(cornerRadius:8).stroke(jade.opacity(typing ? 0.6:0.18)))
+                        .focused($typing)
+                }.padding(16).background(jade.opacity(0.075),in:RoundedRectangle(cornerRadius:13))
+                .onChange(of:center.status) { st in if st == .selected { typing = true } }
+                Text("个性化").font(.headline).padding(.top,1)
+                Card {
+                    SettingRow("记住选词","根据使用频率、最近选择和前词搭配调整顺序。",center.bind("learning",\.learning))
+                        .disabled(center.options.privateMode)
+                    Divider()
+                    SettingRow("自动学习术语","识别分段确认的专业词、重复搭配和英文项目名。",center.bind("compounds",\.compounds))
+                        .disabled(!center.options.learning || center.options.privateMode)
+                    Divider()
+                    SettingRow("从已输入的句子学习","相邻选词立即用于连打，句末或停顿约一秒后提取术语和常用表达。",center.bind("sentences",\.sentences))
+                        .disabled(!center.options.learning || center.options.privateMode)
+                    Divider()
+                    SettingRow("拼音纠错","漏字母、颠倒或误按邻键时，提供带「纠错」标记的候选。",center.bind("correction",\.correction))
+                    Divider()
+                    SettingRow("根据上下文选词","临时参考当前光标前 40、后 16 个字符，帮助区分同音词。",center.bind("contextual",\.contextual))
+                        .disabled(center.options.privateMode)
+                    Divider()
+                    SettingRow("科研词库","优先提供机器学习、语音和图像处理领域的词汇。",center.bind("professional",\.professional))
+                    Divider()
+                    SettingRow("隐私模式","暂停学习，暂时隐藏个人词库中的候选。",center.bind("privateMode",\.privateMode))
+                }
+                Text("键盘").font(.headline).padding(.top,1)
+                Card {
+                    SettingRow("轻按 Shift 切换中英文","默认遵循系统切换方式。开启后，在知词中可轻按 Shift 切换。",center.bind("shiftSwitch",\.shiftSwitch))
+                    Divider()
+                    SettingRow("中文标点","",center.bind("punctuation",\.punctuation))
+                    Divider()
+                    SettingRow("英文单词候选","",center.bind("english",\.english))
+                    Divider()
+                    SettingRow("系统自定义短语","匹配 macOS 的文本替换短语，不写入个人词库。",center.bind("replacements",\.replacements))
+                        .disabled(center.options.privateMode)
+                    Divider()
+                    SettingRow("表情符号候选","",center.bind("emoji",\.emoji))
+                }
+            }.padding(1)
+        }
+    }
+}

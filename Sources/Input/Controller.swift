@@ -1,0 +1,478 @@
+import Cocoa
+import InputMethodKit
+
+@objc(ZhiciInputController)
+final class ZhiciInputController: IMKInputController {
+    static weak var active: ZhiciInputController?
+    private static var romanMode = false
+    private lazy var learner = Learning(lexicon)
+    private lazy var sentence = SentenceDraft(lexicon)
+    private var raw = ""
+    private var caret = 0
+    private var confirmed = [Piece]()
+    private var candidates = [Choice]()
+    // Keep one expanded page ready so pressing Down does not rerun the decoder.
+    private static let initialLimit = 28
+    private var page = 0, selected = 0, requested = initialLimit
+    private var expanded = false
+    private var navigated = false
+    private var anchor = NSRect.zero
+    private var nearby = Surroundings()
+    private var filter: Filter = .normal
+    private var lastConversion: (text:String, keys:String, time:TimeInterval)?
+    private func readSystemShortcuts() {
+        ranker.replacements = ranker.options.replacements && !ranker.options.privateMode ?
+            NSSpellChecker.shared.userReplacementsDictionary : [:]
+    }
+    private let columns = 5
+    private var size: Int { expanded ? 25 : columns }
+    private var shiftPressed = false
+    private var openDouble = true, openSingle = true
+    private var decimal = false
+    private var replacing = false
+    private let noRange = NSRange(location:NSNotFound,length:0)
+    private var composing: Bool { !raw.isEmpty || !confirmed.isEmpty }
+    private var prefix: String { confirmed.map(\.text).joined() }
+    private var visible: [Choice] { Array(candidates.dropFirst(size*page).prefix(size)) }
+    private var hasMore: Bool { (page+1)*size < candidates.count || ranker.more }
+    private var isLiteral: Bool { raw.contains(where: { $0.isUppercase || $0.isNumber }) }
+
+    override func recognizedEvents(_ sender: Any!) -> Int {
+        Int(NSEvent.EventTypeMask.keyDown.rawValue | NSEvent.EventTypeMask.flagsChanged.rawValue)
+    }
+    override func activateServer(_ sender: Any!) {
+        super.activateServer(sender)
+        Self.active = self
+        ranker.resetContext()
+        ranker.options = lexicon.options()
+        readSystemShortcuts()
+        shiftPressed = false
+        decimal = false
+        learner.boundary()
+    }
+    override func deactivateServer(_ sender: Any!) {
+        sentence.end()
+        if composing { commitComposition(sender) }
+        CandidatePanel.shared.dismiss(self)
+        if Self.active === self { Self.active = nil; ranker.replacements.removeAll() }
+        lastConversion = nil
+        learner.boundary()
+        shiftPressed = false
+        super.deactivateServer(sender)
+    }
+    override func inputControllerWillClose() {
+        sentence.end()
+        CandidatePanel.shared.dismiss(self)
+        super.inputControllerWillClose()
+    }
+    override func hidePalettes() { CandidatePanel.shared.dismiss(self) }
+
+    private func reset() {
+        raw = ""; caret = 0; page = 0; selected = 0; expanded = false; navigated = false
+        filter = .normal
+        confirmed.removeAll(); candidates.removeAll()
+        nearby = Surroundings(); ranker.endComposition()
+        CandidatePanel.shared.dismiss(self)
+        ZCReset()
+    }
+    private func write(_ text:String) {
+        guard let target = client() else { return }
+        replacing = true
+        target.insertText(text, replacementRange:noRange)
+        replacing = false
+    }
+    private func cancel() {
+        reset()
+        client()?.setMarkedText("",selectionRange:NSRange(location:0,length:0),replacementRange:noRange)
+    }
+    override func commitComposition(_ sender:Any!) {
+        guard !replacing, composing else { return }
+        // When the host moves focus, preserve unfinished typing without teaching it.
+        let text = prefix + raw
+        reset(); write(text)
+        learner.boundary()
+    }
+    private func readContext() {
+        nearby = Surroundings()
+        guard ranker.options.contextual, !ranker.options.privateMode else { return }
+        let bounds = client().map { ZCNearby($0) } ?? ["",""]
+        let before = bounds[0].components(separatedBy:Surroundings.breaks).last ?? ""
+        let after = bounds[1].components(separatedBy:Surroundings.breaks).first ?? ""
+        nearby.left = bounds[0].isEmpty ? sentence.recentText : String(before.suffix(40))
+        nearby.right = String(after.prefix(16))
+    }
+    private func refresh(replacement:NSRange? = nil) {
+        guard !raw.isEmpty else { cancel(); return }
+        filter = .normal; page = 0; selected = 0; requested = Self.initialLimit; expanded = false; navigated = false
+        ranker.surrounding = nearby.adding(prefix)
+        candidates = ranker.lookup(raw,previous:confirmed.last?.text ?? learner.previous,limit:requested,filter:filter)
+        drawPanel(mark:true,replacement:replacement)
+    }
+    private func applyFilter(_ kind:Filter) {
+        let choices = ranker.lookup(raw,previous:learner.previous,limit:32,filter:kind)
+        if choices.isEmpty {
+            if case .tone(let n) = kind, n < 4 { applyFilter(.tone(n+1)); return }
+            refresh()
+            return
+        }
+        filter = kind
+        expanded = true; selected = 0; page = 0; requested = 32
+        candidates = choices
+        drawPanel()
+    }
+    private func restoreConversion() -> Bool {
+        guard let last = lastConversion, ProcessInfo.processInfo.systemUptime-last.time < 5,
+              let target = client() else { return false }
+        let selection = target.selectedRange()
+        let count = last.text.utf16.count
+        guard selection.location != NSNotFound, selection.length == 0, selection.location >= count else { return false }
+        let range = NSRange(location:selection.location-count,length:count)
+        guard target.attributedSubstring(from:range)?.string == last.text else { return false }
+        lastConversion = nil
+        sentence.erase(last.text.count)
+        for _ in last.text { learner.erased() }
+        raw = last.keys; caret = raw.count
+        refresh(replacement:range)
+        return true
+    }
+    private func drawPanel(mark:Bool = false,replacement:NSRange? = nil) {
+        guard let target = client(), composing else { return }
+        let spelling = ranker.preedit.isEmpty ? raw : ranker.preedit
+        if mark {
+            let display=MarkedPinyin(prefix:prefix,raw:raw,spelling:spelling,at:caret)
+            replacing = true
+            target.setMarkedText(display.text,selectionRange:NSRange(location:display.caret,length:0),
+                                 replacementRange:replacement ?? noRange)
+            replacing = false
+        }
+        // A selection change leaves the marked range in place. Avoid synchronous
+        // calls back into the host application for every arrow-key repeat.
+        if mark || anchor == .zero {
+            let range = target.markedRange()
+            let idx = (range.location == NSNotFound) ? 0 : range.location
+            anchor = .zero
+            _ = target.attributes(forCharacterIndex:idx,lineHeightRectangle:&anchor)
+            if anchor == .zero || abs(anchor.minX) > 100000 {
+                anchor = NSRect(origin:NSEvent.mouseLocation,size:.zero)
+            }
+        }
+        CandidatePanel.shared.show(controller:self,caret:anchor,spelling:prefix+spelling,choices:visible,
+             page:page,active:selected,more:hasMore,privacy:ranker.options.privateMode,expanded:expanded)
+    }
+    private func loadThrough(_ end:Int) {
+        guard ranker.more, end > candidates.count else { return }
+        requested = max(requested + 25, end + 5)
+        candidates = ranker.lookup(raw,previous:confirmed.last?.text ?? learner.previous,limit:requested,filter:filter)
+    }
+    func toggleGrid() {
+        guard composing else { return }
+        let absolute = page * size + selected
+        expanded.toggle()
+        page = absolute / size
+        selected = absolute % size
+        loadThrough((page+1)*size+1)
+        drawPanel()
+    }
+    func turn(_ by:Int) {
+        let next = page + by
+        guard next >= 0 else { return }
+        loadThrough((next+1)*size+1)
+        guard next*size < candidates.count else { return }
+        page = next; selected = 0; navigated = true
+        drawPanel()
+    }
+    func navigate(_ delta:Int) {
+        let absolute = page * size + selected
+        let target = absolute + delta
+        if target < 0 {
+            if expanded && delta == -columns { toggleGrid() }
+            return
+        }
+        if target / size != page || target >= candidates.count {
+            loadThrough((target/size+1)*size+1)
+        }
+        let last = candidates.count - 1
+        guard last >= 0 else { return }
+        if target > last && (delta != columns || absolute / columns == last / columns) { return }
+        let next = min(target,last)
+        guard next != absolute else { return }
+        let oldPage = page
+        page = next / size
+        selected = next % size
+        navigated = true
+        if page == oldPage && CandidatePanel.shared.select(selected, for:self) { return }
+        drawPanel()
+    }
+    func clicked(_ index:Int) { choose(index, explicit:true) }
+
+    private func finish(_ parts:[Piece], explicit:Bool, literal:Bool = false, learning:Bool = true) {
+        let text = parts.map(\.text).joined()
+        let keys = parts.map(\.code).joined()
+        reset()
+        write(text)
+        if !literal && learning && !ranker.options.privateMode && keys != text {
+            lastConversion = (text,keys,ProcessInfo.processInfo.systemUptime)
+        }
+        if learning {
+            let knownEnglish = ranker.english[text.lowercased()]?.lowercased() == text.lowercased()
+            learner.record(parts,explicit:explicit,options:ranker.options,isDomain:ranker.known.contains(text) || knownEnglish,literal:literal)
+            sentence.append(text,counted:learner.lastCounted,options:ranker.options)
+        } else { sentence.end(); learner.boundary() }
+    }
+    private func literal() {
+        finish(confirmed + [Piece(text:raw,code:raw)], explicit:true, literal:true)
+    }
+    private func choose(_ i:Int,explicit:Bool) {
+        guard visible.indices.contains(i) else { return }
+        let value = visible[i]
+        let used = value.index.map { Int(ZCConsumed(raw.lowercased(),Int32($0))) } ?? raw.count
+        let n = used > 0 ? used : raw.count
+        let piece = Piece(text:value.text,code:String(raw.prefix(n)))
+        let rest = String(raw.dropFirst(n).drop(while: { $0 == "'" }))
+        if !rest.isEmpty {
+            confirmed.append(piece); raw = rest; caret = rest.count
+            refresh()
+        } else {
+            finish(confirmed+[piece],explicit:explicit || page > 0 || i > 0,literal:value.origin == .literal,
+                   learning:![.system,.emoji,.stroke,.radical].contains(value.origin))
+        }
+    }
+    private func flush() {
+        guard composing else { return }
+        if isLiteral { literal(); return }
+        while composing && !visible.isEmpty { choose(selected,explicit:false) }
+        if composing { commitComposition(nil) }
+    }
+    private func insert(_ c:Character) {
+        if raw.count >= 96 { flush() }
+        if !composing { readContext() }
+        raw.insert(c,at:raw.index(raw.startIndex,offsetBy:caret))
+        caret += 1; refresh()
+    }
+    private func backspace() -> Bool {
+        guard composing else { sentence.erase(); learner.erased(); return false }
+        if let piece = confirmed.last, caret == 0 || raw.isEmpty {
+            confirmed.removeLast()
+            raw = piece.code+raw; caret = piece.code.count
+        } else if caret > 0 {
+            caret -= 1
+            raw.remove(at:raw.index(raw.startIndex,offsetBy:caret))
+            if raw.isEmpty, let piece = confirmed.popLast() { raw = piece.code; caret = raw.count }
+        }
+        refresh()
+        return true
+    }
+    func settingsChanged() {
+        nearby = Surroundings()
+        sentence.reset(); ranker.resetContext()
+        lastConversion = nil; readSystemShortcuts()
+        learner.forgetTransient()
+        if composing { refresh() }
+    }
+    private func toggleRoman() {
+        if composing { literal() }
+        sentence.end()
+        Self.romanMode.toggle()
+        learner.boundary()
+        ModeIndicator.show(Self.romanMode ? "英":"中",at:client())
+    }
+
+    override func handle(_ event:NSEvent!, client sender:Any!) -> Bool {
+        guard let event else { return false }
+        let key = Int(event.keyCode)
+        let flags = event.modifierFlags
+        if event.type == .flagsChanged {
+            if ranker.options.shiftSwitch && (key == 56 || key == 60) {
+                if flags.contains(.shift) {
+                    shiftPressed = flags.intersection([.command,.option,.control]).isEmpty
+                } else if shiftPressed {
+                    shiftPressed = false; toggleRoman()
+                }
+            } else { shiftPressed = false }
+            return false
+        }
+        shiftPressed = false
+        guard event.type == .keyDown else { return false }
+        let modifiers = flags.intersection([.command,.option,.control,.shift])
+        if !composing && !Self.romanMode && key == 51 && modifiers == [.shift] && restoreConversion() { return true }
+        lastConversion = nil
+        if composing && (key == 123 || key == 124) && modifiers == [.option] {
+            caret = min(raw.count,max(0,caret + (key == 123 ? -1 : 1)))
+            drawPanel(mark:true)
+            return true
+        }
+        if composing && key == 48 && modifiers == [.option] {
+            let previous: Int
+            if case .tone(let n) = filter { previous = n } else { previous = 0 }
+            applyFilter(previous == 4 ? .normal : .tone(previous + 1))
+            return true
+        }
+        if !Self.romanMode && modifiers == [.option,.shift] && key == 4 {
+            lexicon.set("punctuation",!ranker.options.punctuation)
+            ranker.options = lexicon.options()
+            DistributedNotificationCenter.default().postNotificationName(Location.changed,object:nil,userInfo:nil,deliverImmediately:true)
+            ModeIndicator.show(ranker.options.punctuation ? "。" : ".",at:client())
+            return true
+        }
+        if composing && flags.intersection([.command,.option,.control,.shift]) == [.option],
+           let c = event.charactersIgnoringModifiers?.first, c.isNumber && c.isASCII {
+            insert(c); return true
+        }
+        if !flags.intersection([.command,.control,.option]).isEmpty {
+            if !composing { sentence.end(); learner.boundary() }
+            return false
+        }
+        if Self.romanMode || flags.contains(.capsLock) {
+            if composing { literal() }
+            sentence.end()
+            return false
+        }
+        let input = event.characters ?? ""
+        if key == 51 { decimal = false; return backspace() }
+        if composing {
+            if key == 49 && modifiers == [.shift] {
+                if case .radical = filter { refresh() } else { applyFilter(.radical) }
+                return true
+            }
+            switch key {
+            case 36,76:
+                if expanded || navigated { choose(selected,explicit:true) } else { literal() }
+                return true
+            case 49: choose(selected, explicit:expanded || navigated || selected != 0); return true
+            case 53:
+                if case .normal = filter {
+                    if expanded { toggleGrid() } else { cancel() }
+                } else { refresh() }
+                return true
+            case 123,124:
+                navigate(key == 123 ? -1 : 1)
+                return true
+            case 115: caret = 0; drawPanel(mark:true); return true
+            case 119: caret = raw.count; drawPanel(mark:true); return true
+            case 117:
+                if caret < raw.count { raw.remove(at:raw.index(raw.startIndex,offsetBy:caret)); refresh() }
+                return true
+            case 125:
+                if expanded { navigate(columns) } else { toggleGrid() }
+                return true
+            case 126:
+                if expanded { navigate(-columns) } else { navigate(-1) }
+                return true
+            case 48: navigate(flags.contains(.shift) ? -1 : 1); return true
+            case 116: turn(-1); return true
+            case 121: turn(1); return true
+            default: break
+            }
+            if input == "[" || (input == "-" && (!isLiteral || expanded)) { turn(-1); return true }
+            if input == "]" || (input == "=" && (!isLiteral || expanded)) { turn(1); return true }
+        }
+        guard input.count == 1, let c = input.first else {
+            if composing { flush() }
+            sentence.end(); learner.boundary()
+            return false
+        }
+        if c.isRoman || (c == "'" && composing) {
+            decimal = false; insert(c); return true
+        }
+        if c.isNumber && c.isASCII {
+            if composing {
+                if !expanded && (isLiteral || c == "0" || raw.lowercased() == "qwen" || raw.lowercased() == "gpt") {
+                    insert(c)
+                } else if let n = c.wholeNumberValue, (1...columns).contains(n) {
+                    choose((selected/columns)*columns+n-1,explicit:true)
+                } else {
+                    flush(); write(input)
+                }
+                return true
+            }
+            sentence.end(); learner.boundary(); decimal = true
+            return false
+        }
+        if isLiteral && (c == "-" || c == "_" || c == "." && raw.last?.isNumber == true) {
+            insert(c); return true
+        }
+        if composing { flush() }
+        sentence.end(); learner.boundary()
+        let afterDigit = decimal
+        decimal = false
+        guard ranker.options.punctuation, !(afterDigit && ".,:".contains(c)) else { return false }
+        let table: [Character:String] = [",":"，",".":"。","?":"？","!":"！",":":"：",";":"；",
+              "(":"（",")":"）","[":"【","]":"】","<":"《",">":"》","\\":"、","~":"～","^":"……","_":"——"]
+        if let punct = table[c] { write(punct); return true }
+        if c == "\"" { write(openDouble ? "“":"”"); openDouble.toggle(); return true }
+        if c == "'" { write(openSingle ? "‘":"’"); openSingle.toggle(); return true }
+        return false
+    }
+    override func menu() -> NSMenu! {
+        let m = NSMenu()
+        m.addItem(withTitle:"知词拼音设置与个人词库…",action:#selector(showCenter(_:)),keyEquivalent:"")
+        m.addItem(withTitle:"学习选中文字",action:#selector(learnSelection(_:)),keyEquivalent:"")
+        let priv = m.addItem(withTitle:"隐私模式",action:#selector(togglePrivacy(_:)),keyEquivalent:"")
+        priv.state = ranker.options.privateMode ? .on : .off
+        m.addItem(.separator())
+        m.addItem(withTitle: Self.romanMode ? "切换到中文" : "切换到英文",action:#selector(mode(_:)),keyEquivalent:"")
+        m.addItem(withTitle:"切回苹果简体拼音",action:#selector(useApple(_:)),keyEquivalent:"")
+        return m
+    }
+    @objc func learnSelection(_ sender:Any?) {
+        let context = (sender as? NSDictionary)?[kIMKCommandClientName] as? IMKTextInput
+        guard let target = context ?? client() else { return }
+        let flags = lexicon.options()
+        guard !flags.privateMode else { ModeIndicator.show("隐私模式已开启",at:target); return }
+        let range = target.selectedRange()
+        guard range.location != NSNotFound, (1...16000).contains(range.length),
+              let selection = target.attributedSubstring(from:range)?.string, !selection.isEmpty else {
+            ModeIndicator.show("请先选中文字，或在设置中粘贴学习",at:target)
+            return
+        }
+        sentence.end()
+        let parts = Passage.extract(selection,explicit:true)
+        let saved = lexicon.remember(parts,onlyNew:true)
+        ranker.resetContext()
+        ModeIndicator.show(saved == 0 ? "未发现合适的短语" : "已学习 \(saved) 个词语和表达",at:target)
+    }
+    @objc func useApple(_ sender:Any?) {
+        DispatchQueue.main.async { AppleInput.selectPinyin() }
+    }
+    @objc func showCenter(_ sender:Any?) {
+        NSWorkspace.shared.open(Location.center)
+    }
+    @objc func togglePrivacy(_ sender:Any?) {
+        lexicon.set("privateMode",!ranker.options.privateMode)
+        ranker.options = lexicon.options(); settingsChanged()
+        DistributedNotificationCenter.default().postNotificationName(Location.changed,object:nil,userInfo:nil,deliverImmediately:true)
+    }
+    @objc func mode(_ sender:Any?) { toggleRoman() }
+}
+
+enum ModeIndicator {
+    static var panel: NSPanel?
+    static func show(_ mode:String, at client:IMKTextInput?) {
+        var rect = NSRect.zero
+        if let client {
+            let index = client.selectedRange().location
+            _ = client.attributes(forCharacterIndex:index == NSNotFound ? 0:index,lineHeightRectangle:&rect)
+        }
+        let p = rect == .zero ? NSEvent.mouseLocation : rect.origin
+        panel?.orderOut(nil)
+        let font = NSFont.systemFont(ofSize:mode.count > 2 ? 13:16,weight:.semibold)
+        let width = max(36,ceil((mode as NSString).size(withAttributes:[.font:font]).width)+20)
+        let screen = NSScreen.screens.first { $0.frame.contains(p) }?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+        let x = min(max(screen.minX+4,p.x),screen.maxX-width-4)
+        let panel = NSPanel(contentRect:NSRect(x:x,y:max(screen.minY+5,p.y-40),width:width,height:32),
+                          styleMask:[.nonactivatingPanel,.borderless],backing:.buffered,defer:false)
+        let text = NSTextField(labelWithString:mode)
+        text.frame = NSRect(x:0,y:mode.count > 2 ? 2:5,width:width,height:22)
+        text.font = font; text.alignment = .center
+        text.textColor = .white
+        panel.isOpaque = false; panel.backgroundColor = .clear
+        panel.contentView?.wantsLayer = true
+        panel.contentView?.layer?.cornerRadius = 8
+        panel.contentView?.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.74).cgColor
+        panel.contentView?.addSubview(text)
+        panel.level = .popUpMenu; panel.hidesOnDeactivate = false
+        panel.ignoresMouseEvents = true; panel.orderFrontRegardless()
+        self.panel = panel
+        DispatchQueue.main.asyncAfter(deadline:.now()+(mode.count > 2 ? 2:0.65)) { panel.orderOut(nil) }
+    }
+}

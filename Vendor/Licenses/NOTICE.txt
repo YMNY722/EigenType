@@ -1,0 +1,31 @@
+知词拼音 Zhici
+Copyright (c) 2026 YMNY722 and Zhici contributors
+Original code and assets are distributed under GPL-3.0-only. See Zhici-GPL.txt.
+Source and build scripts https://github.com/YMNY722/Zhici
+
+librime 1.19.0 — BSD-3-Clause
+RIME Developers. See librime.txt.
+https://github.com/rime/librime/releases/tag/1.19.0
+
+雾凇拼音 rime-ice — GPL-3.0-only
+iDvel and rime-ice contributors. See rime-ice.txt.
+https://github.com/iDvel/rime-ice
+Includes Chinese, English, mixed language, emoji and radical data.
+Radical data credits include Open Dictionary, henrysting and Mirtle.
+https://github.com/mirtlecn/rime_radical_pinyin
+
+五笔画 rime-stroke — LGPL-3.0
+See rime-stroke.txt and rime-stroke-authors.txt.
+https://github.com/rime/rime-stroke
+
+The source tree retains the upstream dictionary files in Vendor/Data.
+Zhici builds local Rime tables, pronunciation indexes, contextual suggestions
+and auxiliary lookup tables from those files using the scripts under Tools.
+
+Additional notices for libraries used by the upstream engine and its dependencies
+Boost             boost.txt        https://www.boost.org/
+LevelDB           leveldb.txt      https://github.com/google/leveldb
+MARISA            marisa-trie.txt  https://github.com/s-yata/marisa-trie
+OpenCC            opencc.txt       https://github.com/BYVoid/OpenCC
+RapidJSON         rapidjson.txt    https://github.com/Tencent/rapidjson
+yaml-cpp          yaml-cpp.txt     https://github.com/jbeder/yaml-cpp
