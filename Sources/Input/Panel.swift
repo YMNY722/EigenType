@@ -119,7 +119,39 @@ private func layer(_ parent:CALayer) -> CALayer {
     return child
 }
 
+// CATextLayer draws outside AppKit's drawing context. Resolve the colors
+// against the panel itself before handing them to Core Animation.
+private struct PanelColors {
+    private static let linearRGB = NSColorSpace(cgColorSpace:CGColorSpace(name:CGColorSpace.linearSRGB)!)!
+    let dark: Bool
+    let text: NSColor
+    let accent: NSColor
+    let selectionText: NSColor
+
+    init(_ appearance: NSAppearance) {
+        dark = appearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua
+        text = dark ? .white : .black
+        var tint = NSColor(srgbRed:0,green:0.38,blue:0.82,alpha:1)
+        appearance.performAsCurrentDrawingAppearance {
+            tint = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? tint
+        }
+        // Keep white type on saturated blues, but use dark type on light accents.
+        let rgb = tint.usingColorSpace(Self.linearRGB)!
+        let luminance = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+        if luminance > 0.30 {
+            accent = tint
+            selectionText = .black
+        } else {
+            let factor = luminance > 0.15 ? 0.15 / luminance : 1
+            accent = NSColor(colorSpace:Self.linearRGB,
+                components:[rgb.redComponent*factor,rgb.greenComponent*factor,rgb.blueComponent*factor,1],count:4)
+            selectionText = .white
+        }
+    }
+}
+
 private final class Label {
+    private var lastColor: NSColor?
     let node = CATextLayer()
     init(_ parent:CALayer) {
         node.anchorPoint = .zero
@@ -128,7 +160,9 @@ private final class Label {
         parent.addSublayer(node)
     }
     func set(_ value:String, _ font:NSFont, _ color:NSColor, scale:CGFloat) {
-        if let previous = node.string as? NSAttributedString, previous.string == value, node.contentsScale == scale { return }
+        if let previous = node.string as? NSAttributedString, previous.string == value,
+           node.contentsScale == scale, lastColor == color { return }
+        lastColor = color
         let attrs:[NSAttributedString.Key:Any] = [.font:font,.foregroundColor:color]
         node.contentsScale = scale
         node.string = NSAttributedString(string:value,attributes:attrs)
@@ -144,10 +178,9 @@ private final class Cell {
         number = Label(holder)
         word = Label(holder)
     }
-    func layout(_ text:String, column:Int, rect:CGRect, digits:Bool, selected:Bool, scale:CGFloat, motion:Motion) {
-        let color:NSColor = selected ? .white : .labelColor
+    func layout(_ text:String, column:Int, rect:CGRect, digits:Bool, color:NSColor, scale:CGFloat, motion:Motion) {
         word.set(text,CandidateView.normal,color,scale:scale)
-        number.set(String(column+1),CandidateView.indexFont,color.withAlphaComponent(selected ? 0.83:0.67),scale:scale)
+        number.set(String(column+1),CandidateView.indexFont,color.withAlphaComponent(0.88),scale:scale)
         number.node.frame = CGRect(x:7,y:9,width:12,height:18)
         number.node.opacity = digits ? 1:0
         holder.opacity = 1
@@ -236,7 +269,8 @@ private final class CandidateView: NSView {
     private var startRow:Int { page * (expanded ? 5:1) }
     private var rows:Int { max(1,(values.count+columns-1)/columns) }
     private var currentRows:Range<Int> { startRow..<(startRow+rows) }
-    private var subtitle:NSColor { NSColor.labelColor.withAlphaComponent(0.67) }
+    private lazy var colors = PanelColors(effectiveAppearance)
+    private var subtitle:NSColor { colors.text.withAlphaComponent(0.73) }
     var visualFrame:CGRect { (surface.presentation() ?? surface).frame }
     override var isFlipped:Bool { true }
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
@@ -281,6 +315,13 @@ private final class CandidateView: NSView {
         right.transform = CATransform3DMakeRotation(-.pi/2,0,0,1)
     }
     required init?(coder:NSCoder) { fatalError() }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        guard !values.isEmpty, !surface.bounds.isEmpty else { return }
+        Motion.transaction {
+            render(in:surface.frame,from:surface.frame,motion:.instant,scale:scale)
+        }
+    }
     private func width(_ s:String,_ font:NSFont) -> CGFloat {
         ceil((s as NSString).size(withAttributes:[.font:font]).width)
     }
@@ -312,15 +353,16 @@ private final class CandidateView: NSView {
         self.scale = scale
         surface.removeAnimation(forKey:"appear")
         grid.removeAnimation(forKey:"appear")
-        let dark = effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua
+        colors = PanelColors(effectiveAppearance)
+        let dark = colors.dark
         surface.backgroundColor = NSColor(srgbRed:dark ? 0.145:0.982,green:dark ? 0.145:0.982,
             blue:dark ? 0.155:0.99,alpha:0.987).cgColor
         surface.shadowOpacity = dark ? 0.46:0.24
         body.borderWidth = 1/scale
-        body.borderColor = NSColor.labelColor.withAlphaComponent(dark ? 0.19:0.15).cgColor
-        hoverPlate.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.13).cgColor
+        body.borderColor = colors.text.withAlphaComponent(dark ? 0.19:0.15).cgColor
+        hoverPlate.backgroundColor = colors.accent.withAlphaComponent(0.13).cgColor
         hoverPlate.isHidden = true
-        ink.backgroundColor = NSColor.controlAccentColor.cgColor
+        ink.backgroundColor = colors.accent.cgColor
         motion.place(surface,rect,from:start)
         motion.place(body,CGRect(origin:.zero,size:rect.size),from:CGRect(origin:.zero,size:start.size))
 
@@ -378,12 +420,12 @@ private final class CandidateView: NSView {
                 let local = frames[i].offsetBy(dx:0,dy:-frame.minY)
                 for cell in [base,hot] {
                     cell.layout(values[i].text,column:col,rect:local,digits:row==active/columns,
-                                selected:cell === hot,scale:scale,motion:travel)
+                                color:cell === hot ? colors.selectionText : colors.text,scale:scale,motion:travel)
                 }
             }
         }
         motion.place(focus,frames.indices.contains(active) ? frames[active]:.zero)
-        pinyin.set(spelling,pinyinFont,NSColor.labelColor.withAlphaComponent(0.91),scale:scale)
+        pinyin.set(spelling,pinyinFont,colors.text.withAlphaComponent(0.91),scale:scale)
         controls.masksToBounds = false
         motion.place(controls,CGRect(x:rect.width-92,y:0,width:92,height:topInset))
         motion.disclose(disclosure,open:expanded)
@@ -405,7 +447,7 @@ private final class CandidateView: NSView {
         let captionWidth = width(label,small)
         caption.node.frame = CGRect(x:-2-captionWidth,y:9,width:captionWidth+2,height:18)
         motion.place(pinyin.node,CGRect(x:13,y:6,width:max(0,body.bounds.width-114-captionWidth),height:25))
-        let dim = NSColor.labelColor.withAlphaComponent(0.24)
+        let dim = colors.text.withAlphaComponent(0.24)
         left.strokeColor = (page > 0 || active > 0 ? subtitle:dim).cgColor
         right.strokeColor = (more || active+1 < values.count ? subtitle:dim).cgColor
         disclosure.strokeColor = subtitle.cgColor

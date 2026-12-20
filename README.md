@@ -5,7 +5,7 @@
 <p align="center">自动学习新词和常用搭配 · 结合上下文推荐同音词 · 离线输入，个人词库只留在本机</p>
 
 <p align="center">
-  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.6.1/EigenType-1.6.1-macOS-arm64.dmg"><strong>下载 EigenType 1.6.1</strong></a> ·
+  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.6.2/EigenType-1.6.2-macOS-arm64.dmg"><strong>下载 EigenType 1.6.2</strong></a> ·
   <a href="#安装与启用">安装指南</a> ·
   <a href="#数据与隐私">数据与隐私</a> ·
   <a href="https://github.com/YMNY722/EigenType/releases">所有版本</a>
@@ -44,11 +44,11 @@
 ## 安装与启用
 
 1. 确认「关于本机」中显示的是 Apple 芯片。当前安装包面向 macOS 13 及以上版本，暂未提供 Intel 版。
-2. [下载安装包](https://github.com/YMNY722/EigenType/releases/download/v1.6.1/EigenType-1.6.1-macOS-arm64.dmg)，双击磁盘映像，打开里面的「EigenType」。
+2. [下载安装包](https://github.com/YMNY722/EigenType/releases/download/v1.6.2/EigenType-1.6.2-macOS-arm64.dmg)，双击磁盘映像，打开里面的「EigenType」。
 3. 点击 **安装到这台 Mac**。EigenType 会将设置应用和输入法安装到当前用户目录。若出现「启用输入法」，再点击一次。
 4. 在屏幕右上角的输入法菜单选择 **EigenType**，也可以在设置应用中点击「切换到 EigenType」。打开「文本编辑」或设置页的试打框，输入 `nihao` 并按空格确认。
 
-> **首次打开提示**　1.6.1 使用本地签名，尚未使用 Apple Developer ID 签名或通过 Apple 公证。macOS 可能阻止首次打开。请先核对下载来源，阅读 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)，也可以选择[从源码构建](#从源码构建)。
+> **首次打开提示**　1.6.2 使用本地签名，尚未使用 Apple Developer ID 签名或通过 Apple 公证。macOS 可能阻止首次打开。请先核对下载来源，阅读 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)，也可以选择[从源码构建](#从源码构建)。
 
 **菜单中没有 EigenType？** 打开「系统设置 → 键盘 → 文字输入 → 编辑」，点击「＋」添加 EigenType。若仍未出现，保存工作后注销并重新登录。
 
@@ -81,7 +81,7 @@ EigenType 作为独立输入源与苹果简体拼音、ABC 等输入源共存。
 
 输入同音词时，EigenType 会参考近期选词和当前光标附近的文字。支持提供上下文的应用中，最多临时读取光标前 40、后 16 个 UTF-16 码元。遇到不提供上下文的编辑器，仍可利用刚通过 EigenType 输入的片段。
 
-缺字母、相邻字母颠倒或按到附近按键时，检查带「纠错」标记的候选。你可以照常用方向键改选。输入框和候选栏按音节分隔拼音，分隔空格只用于显示。
+缺字母、相邻字母颠倒或按到附近按键时，检查带「纠错」标记的候选。你可以照常用方向键改选。输入框和候选栏按音节分隔拼音，分隔空格只用于显示。候选栏随 macOS 浅色和深色模式自动切换，拼音、候选词和序号会与背景同步换色。
 
 ### 让它学习已经写好的文字
 
@@ -137,7 +137,7 @@ EigenType 作为独立输入源与苹果简体拼音、ABC 等输入源共存。
 
 ## 更新与移除
 
-**从 1.6.0 升级**　打开新版磁盘映像中的 EigenType，切换到其他输入源后点击「更新到 1.6.1」。已有的个人词库、置顶词和设置会继续保留。
+**从 1.6.0 或 1.6.1 升级**　打开新版磁盘映像中的 EigenType，切换到其他输入源后点击「更新到 1.6.2」。已有的个人词库、置顶词和设置会继续保留。
 
 先切换到其他输入源。需要重新安装时，在「使用帮助」中点击「重新安装」。如需卸载，在同一页面点击「移除输入法」。移除操作会保留设置应用和个人词库，便于以后重新安装。如果还要删除个人词条，请在移除前按需导出并清空记忆。
 
@@ -151,7 +151,7 @@ cd EigenType
 ./build.sh
 ```
 
-构建完成后，打开 `Release/EigenType-1.6.1-macOS-arm64.dmg`。构建脚本只生成安装包，安装和启用由你在应用中完成。
+构建完成后，打开 `Release` 目录下对应版本的 `EigenType-<版本号>-macOS-arm64.dmg`。构建脚本只生成安装包，安装和启用由你在应用中完成。
 
 | 想了解或修改 | 代码入口 |
 | --- | --- |
