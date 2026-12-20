@@ -82,6 +82,78 @@ final class ContextScorer {
         }
         return best
     }
+    // Each span sees the committed text AND the rest of the current conversion.
+    // Match on syllable boundaries so a replacement cannot consume extra keys.
+    func resolve(_ syllables:[String], in source:String, context:Surroundings, links:PhraseLinks?) -> Choice? {
+        var output = Array(source)
+        guard output.count == syllables.count, !output.isEmpty, output.count <= 22,
+              output.allSatisfy(\.isHan) else { return nil }
+        var i = 0, learned = false, matched = false
+        while i < output.count {
+            let left = String((context.left + String(output.prefix(i))).suffix(24))
+            var length = 0
+            if let links {
+                for n in stride(from:min(8,output.count-i),through:1,by:-1) {
+                    if n == output.count { continue }
+                    let code = syllables[i..<(i+n)].joined()
+                    let right = String(output.dropFirst(i+n)) + context.right
+                    if let word = links.preferred(code,length:n,left:left,right:right) {
+                        output.replaceSubrange(i..<(i+n),with:word)
+                        length = n; matched = true; learned = true
+                        break
+                    }
+                }
+            }
+            if length == 0 {
+                length = 1
+                let right = String(output.dropFirst(i+1)) + context.right
+                if let word = Self.localReading(syllables[i],left:left,right:right) {
+                    output[i] = word
+                    matched = true
+                }
+            }
+            i += length
+        }
+        guard matched else { return nil }
+        return Choice(text:String(output),origin:learned ? .learned:.context,score:learned ? 139:130)
+    }
+
+    // Directional cues for colloquial single-syllable words. A neighboring
+    // noun can distinguish a request for a quantity from a telephone call.
+    private static func localReading(_ syllable:String,left:String,right:String) -> Character? {
+        func follows(_ words:[String]) -> Bool { words.contains { left.hasSuffix($0) } }
+        func precedes(_ words:[String]) -> Bool { words.contains { right.hasPrefix($0) } }
+        switch syllable {
+        case "dian":
+            if left.hasSuffix("来") && precedes(["显示","提醒","记录","号码","铃声","拦截","转接","咨询","通知","者","接听","拒接"]) { return "电" }
+            if follows(["客户来","用户来","热线来","收到来","接到来","陌生来"]) { return nil }
+            if follows(["来","给","提","说","找","买","吃","喝","加","写","听","学","做","借","带","留","要","有","整","补","多","少","一","几"]),
+               precedes(["建议","意见","想法","灵感","反馈","思路","提示","帮助","评价","例子","例句","素材","信息","数据","资料","代码","时间","耐心","东西","吃的","喝的","零食","水","咖啡","音乐","钱","干货","启发","技巧","创意","参考","面子","信心","好处","办法","乐子"]) {
+                return "点"
+            }
+        case "xia":
+            if precedes(["我一跳","人一跳","你一跳","死","坏","唬","到了","一跳"]) { return nil }
+            if follows(["吓","恐","别","不要","不许","故意","总是","突然","又来","别来","不要来"]) { return nil }
+            if follows(["看一","试一","用一","查一","说一","问一","帮一","想一","测一","点一","验一","听一","跑一","下一","看","试","测试","检查","分析","验证","确认","帮","尝试","体验","研究","评价"]) &&
+                precedes(["我","你","他","她","这","那","这个","那个"]) { return "下" }
+            // In a request, look past a possessive or a demonstrative to the
+            // object. The noun may be in the text after the cursor.
+            var noun = right[...]
+            for group in [["一下"],["我们","你们","他们","她们","我","你","他","她"],["的"],["这个","那个","这款","那款","这套","那套","这份","那份","这部","那部","一个","这","那"]] {
+                if let token = group.first(where:{ noun.hasPrefix($0) }) { noun = noun.dropFirst(token.count) }
+            }
+            if ["软件","键盘","输入法","程序","应用","游戏","插件","文件","附件","视频","电影","音乐","图片","安装包","数据集","模型","代码","项目","工具","客户端","文档","资源","压缩包","驱动","新版","版本","链接","资料","课件","论文","脚本","字体","壁纸"].contains(where:{ noun.hasPrefix($0) }) {
+                return "下"
+            }
+            if follows(["谁来","帮我","能不能","麻烦","请你","试着","帮忙","能帮我","先来"]) &&
+                precedes(["我这个","我这款","我那个","我这套","我们这个","我们这款"]) && noun.isEmpty { return "下" }
+        case "ba":
+            if right.isEmpty && follows(["建议","意见","想法","反馈","试试","看看","一下","试下","好","可以","算了"]) { return "吧" }
+        default: break
+        }
+        return nil
+    }
+
     func ranked(code:String, in context:Surroundings, readings:[Reading],
                 dictionary:SpellingAid, db:Lexicon) -> [Choice] {
         guard !context.isEmpty, code.count>=2 else { return [] }

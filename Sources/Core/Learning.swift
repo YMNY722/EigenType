@@ -41,29 +41,52 @@ final class Learning {
     private var seen: [String: Int] = [:]
     private var lastTime: TimeInterval = 0
     private var remaining = 0
+    private var erasedWord: String?
     private var changes: [(String, Word?, String)] = []
     var lastCounted:Set<String> { Set(changes.map { $0.0 }) }
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     var previous: String { now - lastTime < 12 ? recent.last?.text ?? "" : "" }
     init(_ db: Lexicon) { self.db = db }
-    func boundary() { recent.removeAll(); changes.removeAll(); remaining = 0; lastTime = 0 }
+    func boundary() { recent.removeAll(); changes.removeAll(); remaining = 0; erasedWord = nil; lastTime = 0 }
     func forgetTransient() { boundary(); seen.removeAll() }
     func erased() {
-        guard remaining > 0 && now - lastTime < 5 else { boundary(); return }
+        guard remaining > 0 && now - lastTime < 12 else { boundary(); return }
         remaining -= 1
         recent.removeAll()
         if remaining == 0 {
+            erasedWord = changes.first?.0
             for (text,word,prev) in changes.reversed() { db.undo(text, before: word, previous: prev) }
             changes.removeAll()
         }
     }
 
-    func record(_ pieces: [Piece], explicit: Bool, options: Options, isDomain: Bool = false, literal: Bool = false) {
-        let text = pieces.map(\.text).joined()
-        let code = pieces.map(\.code).joined()
+    func record(_ pieces: [Piece], explicit: Bool, options: Options, isDomain: Bool = false, literal: Bool = false, left:String = "") {
+        var text = pieces.map(\.text).joined()
+        var code = pieces.map(\.code).joined()
         guard !options.privateMode, options.learning, Vocabulary.allowed(text) else { boundary(); return }
         if now - lastTime >= 12 { boundary() }
-        let prev = previous
+        var prev = previous
+        var corrected = false
+        if !literal, let erasedWord, erasedWord != text, erasedWord.count == text.count,
+           text.allSatisfy(\.isHan), erasedWord.allSatisfy(\.isHan) {
+            corrected = Spelling(erasedWord).full == Spelling(text).full
+        }
+        erasedWord = nil
+        // Backspacing an incorrect suffix and typing its homophone is one
+        // deliberate correction. Never learn text copied from the host.
+        if options.compounds && !literal, let prior = changes.first, remaining > 0,
+           remaining + text.count == prior.0.count, prior.0.allSatisfy(\.isHan), text.allSatisfy(\.isHan) {
+            let kept = String(prior.0.prefix(remaining))
+            let replacement = kept + text
+            if left.hasSuffix(kept), replacement != prior.0 {
+                let spelling = Spelling(replacement).full
+                if spelling == Spelling(prior.0).full {
+                    for (word,old,previous) in changes.reversed() { db.undo(word,before:old,previous:previous) }
+                    text = replacement; code = spelling; prev = prior.2
+                    corrected = true
+                }
+            }
+        }
         changes.removeAll()
         func note(_ entry: String, _ key: String, picked: Bool, term: Bool, following: String = "") {
             changes.append((entry, db.get(entry), following))
@@ -84,19 +107,33 @@ final class Learning {
             if seen[text, default:0] < 2 { boundary(); return }
         }
         if !options.compounds && (literal || pieces.count > 1) { boundary(); return }
-        note(text, code, picked: explicit || pieces.count > 1, term: nativeTerm || literal, following: prev)
+        note(text, code, picked: corrected || explicit || pieces.count > 1, term: nativeTerm || literal, following: prev)
         if options.compounds && pieces.count > 1 {
             for part in pieces where part.text.count > 1 && Vocabulary.allowed(part.text) {
                 note(part.text, part.code, picked: false, term: Vocabulary.technical(part.text))
             }
         }
-        if options.compounds && Vocabulary.combinable(text) {
+        if options.compounds && (Vocabulary.combinable(text) || text.count == 1 && chinese) {
             var merged = text, jointCode = code
+            var hasSingle = text.count == 1
             for old in recent.suffix(2).reversed() {
-                guard Vocabulary.combinable(old.text), old.text != text else { break }
+                let single = old.text.count == 1 && old.text.first?.isHan == true
+                guard (Vocabulary.combinable(old.text) || single), old.text != text else { break }
+                hasSingle = hasSingle || single
                 merged = old.text + merged
                 jointCode = old.code + jointCode
                 guard merged.count <= 12, Vocabulary.allowed(merged) else { break }
+                // Separate commits may be an intentional respelling of an
+                // existing phrase. Require a competing full spelling before
+                // persisting a merge containing individual characters.
+                if merged.count >= 3 && merged.allSatisfy(\.isHan),
+                   db.matches(jointCode,previous:"").contains(where:{
+                       $0.word.text != merged && $0.word.text.count == merged.count && $0.word.code == jointCode
+                   }), Spelling(merged).full == jointCode {
+                    note(merged,jointCode,picked:true,term:Vocabulary.technical(merged))
+                    continue
+                }
+                if hasSingle { continue }
                 if seen.count > 1200 { seen.removeAll(keepingCapacity:true) }
                 seen[merged,default:0] += 1
                 let technical = Vocabulary.technical(merged) && merged.count <= 9

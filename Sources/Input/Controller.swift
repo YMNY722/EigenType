@@ -208,6 +208,7 @@ final class ZhiciInputController: IMKInputController {
     private func finish(_ parts:[Piece], explicit:Bool, literal:Bool = false, learning:Bool = true) {
         let text = parts.map(\.text).joined()
         let keys = parts.map(\.code).joined()
+        let left = nearby.left
         reset()
         write(text)
         if !literal && learning && !ranker.options.privateMode && keys != text {
@@ -215,7 +216,7 @@ final class ZhiciInputController: IMKInputController {
         }
         if learning {
             let knownEnglish = ranker.english[text.lowercased()]?.lowercased() == text.lowercased()
-            learner.record(parts,explicit:explicit,options:ranker.options,isDomain:ranker.known.contains(text) || knownEnglish,literal:literal)
+            learner.record(parts,explicit:explicit,options:ranker.options,isDomain:ranker.known.contains(text) || knownEnglish,literal:literal,left:left)
             sentence.append(text,counted:learner.lastCounted,options:ranker.options)
         } else { sentence.end(); learner.boundary() }
     }

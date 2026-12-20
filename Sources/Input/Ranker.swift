@@ -160,10 +160,19 @@ final class Ranker {
                 let days = max(0,time - w.updated) / 86400
                 let frequency = min(18,log2(1+Double(w.uses))*4)
                 let deliberate = min(14,Double(w.picks)*6)
-                let context = hit.pairs == 0 ? 0 : 33 + min(15,Double(hit.pairs)*5)
+                let familiar = hit.pairs >= 2 || (hit.pairs > 0 && (w.picks > 0 || w.kind == 2))
+                let pairBonus = useContext && familiar ? 33 + min(15,Double(hit.pairs)*5) : 0
                 let decay = exp(-days/45.0)
                 let isShort = hit.source == 0 && code.count < 4
-                let priority = (isShort ? 79.0 : 96.0) + decay * (14 + frequency + deliberate) + context
+                var priority = (isShort ? 79.0 : 96.0) + decay * (14 + frequency + deliberate) + pairBonus
+                if w.text.allSatisfy(\.isHan) {
+                    // A single default commit is weak evidence. A deliberate
+                    // conversion should beat passive history for the same keys.
+                    if w.picks == 0 && w.uses == 1 && w.kind == 0 { priority = min(priority,98) }
+                    if w.picks > 0 && !isShort && w.text.count >= 2 {
+                        priority += 16 * decay
+                    }
+                }
                 let score = w.pinned ? 220.0 : priority
                 pool.append(Choice(text:w.text,origin:w.pinned ? .pinned : (w.kind == 3 ? .expression : .learned),score:score))
             }
@@ -171,7 +180,7 @@ final class Ranker {
                 previousToken = previous
                 tails = db.continuations(after:previous).map { ($0,Spelling($0)) }
             }
-            if raw == letters && !previous.isEmpty {
+            if useContext && raw == letters && !previous.isEmpty {
                 for (suffix,form) in tails {
                     if form.full == code || (code.count >= 2 && form.short == code) {
                         pool.append(Choice(text:suffix,origin:.learned,score:138))
@@ -230,8 +239,9 @@ final class Ranker {
                 }
             }
         }
+        let syllables = preedit.split(separator:" ").map(String.init)
+        var sentence = base.first
         if code.count >= 6 && code.count < 72 && !letters.contains("'") {
-            let syllables = preedit.split(separator:" ").map(String.init)
             let characters = Array(base.first ?? "")
             let aligned = characters.count == syllables.count && syllables.count >= 3 &&
                 syllables.count <= 22 && characters.allSatisfy(\.isHan)
@@ -252,11 +262,17 @@ final class Ranker {
             let custom = options.privateMode ? [:] : db.inlineWords(for:codes)
             if aligned, let assembled = chinesePhrase(syllables,characters,custom:custom,context:context) {
                 pool.append(assembled)
+                sentence = assembled.text
             }
             if (!spelled || exact.isEmpty), var mixed = mixedPhrase(letters,custom:custom) {
                 if raw != letters && mixed.text.contains(where:{ $0.isHan }) { mixed.score = 147 }
                 pool.append(mixed)
             }
+        }
+        if useContext && chineseInput && spelled, let sentence,
+           let revised = contextual.resolve(syllables,in:sentence,context:context,
+                links:options.sentences && syllables.count >= 2 ? db.phraseLinks() : nil) {
+            pool.append(revised)
         }
         if spelled {
             // Apply the same rule to generated, memorized and contextual results.

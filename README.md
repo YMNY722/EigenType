@@ -5,7 +5,7 @@
 <p align="center">自动学习新词和常用搭配 · 结合上下文推荐同音词 · 离线输入，个人词库只留在本机</p>
 
 <p align="center">
-  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.6.2/EigenType-1.6.2-macOS-arm64.dmg"><strong>下载 EigenType 1.6.2</strong></a> ·
+  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.6.3/EigenType-1.6.3-macOS-arm64.dmg"><strong>下载 EigenType 1.6.3</strong></a> ·
   <a href="#安装与启用">安装指南</a> ·
   <a href="#数据与隐私">数据与隐私</a> ·
   <a href="https://github.com/YMNY722/EigenType/releases">所有版本</a>
@@ -30,6 +30,8 @@
 | 数学分析 | 求函数的 | `jixian` | **极限** |
 | 机器学习实验 | 复现实验 | `jixian` | **基线** |
 
+连打时，后面的词也能帮你选对前面的字。输入 `laidianjianyi`，首选是「**来点建议**」。换成 `laidianxianshi`，首选就是「**来电显示**」。
+
 写优化算法时，把 `tiduxiajiang` 漏打成 `tiduxiajang`，EigenType 会给出带「纠错」标记的**梯度下降**。
 
 **中文和缩写可以一起用。** 学过 `GAN` 之后，打 `ganjue` 仍然首选「感觉」，打 `GANmoxing` 则能选「GAN模型」。输入 `llm`、`ppo` 可以直接选 **LLM**、**PPO**，也可以按回车保留小写原文。
@@ -44,11 +46,11 @@
 ## 安装与启用
 
 1. 确认「关于本机」中显示的是 Apple 芯片。当前安装包面向 macOS 13 及以上版本，暂未提供 Intel 版。
-2. [下载安装包](https://github.com/YMNY722/EigenType/releases/download/v1.6.2/EigenType-1.6.2-macOS-arm64.dmg)，双击磁盘映像，打开里面的「EigenType」。
+2. [下载安装包](https://github.com/YMNY722/EigenType/releases/download/v1.6.3/EigenType-1.6.3-macOS-arm64.dmg)，双击磁盘映像，打开里面的「EigenType」。
 3. 点击 **安装到这台 Mac**。EigenType 会将设置应用和输入法安装到当前用户目录。若出现「启用输入法」，再点击一次。
 4. 在屏幕右上角的输入法菜单选择 **EigenType**，也可以在设置应用中点击「切换到 EigenType」。打开「文本编辑」或设置页的试打框，输入 `nihao` 并按空格确认。
 
-> **首次打开提示**　1.6.2 使用本地签名，尚未使用 Apple Developer ID 签名或通过 Apple 公证。macOS 可能阻止首次打开。请先核对下载来源，阅读 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)，也可以选择[从源码构建](#从源码构建)。
+> **首次打开提示**　1.6.3 使用本地签名，尚未使用 Apple Developer ID 签名或通过 Apple 公证。macOS 可能阻止首次打开。请先核对下载来源，阅读 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)，也可以选择[从源码构建](#从源码构建)。
 
 **菜单中没有 EigenType？** 打开「系统设置 → 键盘 → 文字输入 → 编辑」，点击「＋」添加 EigenType。若仍未出现，保存工作后注销并重新登录。
 
@@ -67,6 +69,8 @@ EigenType 作为独立输入源与苹果简体拼音、ABC 等输入源共存。
 ### 选词与搭配
 
 确认候选后，EigenType 会根据学习设置更新符合条件的词条。你主动翻到后面选中的词，比直接接受首选更能体现偏好。最近常用的词加分更多，旧习惯的影响会随时间减弱。连续确认的前后两个词也能形成搭配，帮助下次连打。
+
+**打错后怎么让它记住？** 如果刚刚选错了词，可以退格删掉错的部分，再输入同音的正确写法。比如把「来电建议」删到只剩「来」，再选「点建议」。开启「记住选词」「自动学习术语」和「根据上下文选词」后，EigenType 会把这次改选记作对「来点建议」的偏好。下一次可以试试简拼 `ldjy`。
 
 ### 术语与整句
 
@@ -137,7 +141,7 @@ EigenType 作为独立输入源与苹果简体拼音、ABC 等输入源共存。
 
 ## 更新与移除
 
-**从 1.6.0 或 1.6.1 升级**　打开新版磁盘映像中的 EigenType，切换到其他输入源后点击「更新到 1.6.2」。已有的个人词库、置顶词和设置会继续保留。
+**从 1.6.0、1.6.1 或 1.6.2 升级**　打开新版磁盘映像中的 EigenType，切换到其他输入源后点击「更新到 1.6.3」。已有的个人词库、置顶词和设置会继续保留。
 
 先切换到其他输入源。需要重新安装时，在「使用帮助」中点击「重新安装」。如需卸载，在同一页面点击「移除输入法」。移除操作会保留设置应用和个人词库，便于以后重新安装。如果还要删除个人词条，请在移除前按需导出并清空记忆。
 

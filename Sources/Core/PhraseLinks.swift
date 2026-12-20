@@ -15,18 +15,42 @@ final class PhraseLinks {
     private var entries = [String:Entry]()
     private var starts = [Character:[String]]()
     private var following = [String:[Next]]()
+    private var preceding = [String:[Next]]()
+    private var byCode = [String:[String]]()
     private func add(_ word:String, _ full:String, _ short:String) {
         guard entries[word] == nil, let head = full.first else { return }
         let initials = word.count == 1 ? String(head) : short
         entries[word] = Entry(full:full,short:initials)
+        byCode[full,default:[]].append(word)
         starts[head,default:[]].append(word)
         if let s = initials.first, s != head { starts[s,default:[]].append(word) }
     }
     func connect(_ left:String, _ full:String, _ initials:String, _ right:String, _ code:String, _ short:String, _ uses:Int, _ date:Double) {
-        guard left.allSatisfy(\.isHan), right.allSatisfy(\.isHan), !full.isEmpty, !code.isEmpty else { return }
+        guard uses > 0, left.allSatisfy(\.isHan), right.allSatisfy(\.isHan), !full.isEmpty, !code.isEmpty else { return }
         add(left,full,initials)
         add(right,code,short)
         following[left,default:[]].append(Next(word:right,uses:uses,date:date))
+        preceding[right,default:[]].append(Next(word:left,uses:uses,date:date))
+    }
+
+    // A repeated pair can disambiguate either half inside a longer sentence,
+    // even if the other half is already committed or just after the caret.
+    func preferred(_ code:String, length:Int, left:String, right:String) -> String? {
+        guard let words = byCode[code] else { return nil }
+        var best = 0, winner:String?
+        for word in words where word.count == length {
+            var before = 0, after = 0
+            for edge in preceding[word] ?? [] where edge.uses >= 2 && left.hasSuffix(edge.word) {
+                before = max(before,edge.uses)
+            }
+            for edge in following[word] ?? [] where edge.uses >= 2 && right.hasPrefix(edge.word) {
+                after = max(after,edge.uses)
+            }
+            let strength = before + after
+            if strength > best { winner = word; best = strength }
+            else if strength == best { winner = nil }
+        }
+        return winner
     }
     struct Result { var text:String; var score:Double }
     func matches(_ key:String, now:Double) -> [Result] {

@@ -14,7 +14,7 @@ enum Location {
     static let center = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Applications/EigenType.app", isDirectory: true)
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.6.2"
+    static let build = "1.6.3"
 }
 
 extension Character {
@@ -189,7 +189,9 @@ final class Lexicon {
         var result = [(String,String,Int)]()
         sql("""
             SELECT p.prev,p.word,p.uses FROM aliases a JOIN pairs p ON a.word=p.word
-            WHERE a.code=? ORDER BY p.uses DESC LIMIT 32
+            JOIN words w ON p.word=w.word
+            WHERE a.code=? AND p.uses>0 AND (p.uses>=2 OR w.picks>0 OR w.kind=2 OR w.pinned=1)
+            ORDER BY p.uses DESC LIMIT 32
             """,[code]) { row in
                 result.append((self.string(row,0), self.string(row,1), self.integer(row,2)))
             }
@@ -215,23 +217,26 @@ final class Lexicon {
     private var links: PhraseLinks?
     func invalidateLinks() { links = nil }
 
+    func phraseLinks() -> PhraseLinks {
+        if let links { return links }
+        let index = PhraseLinks()
+        sql("""
+            SELECT a.word,a.code,(SELECT code FROM aliases WHERE word=a.word AND length(code)=length(a.word) LIMIT 1),
+                   b.word,b.code,(SELECT code FROM aliases WHERE word=b.word AND length(code)=length(b.word) LIMIT 1),
+                   p.uses,min(a.updated,b.updated) AS last_used
+            FROM pairs p JOIN words a ON p.prev=a.word JOIN words b ON p.word=b.word
+            WHERE p.uses>0 ORDER BY last_used DESC,p.uses DESC LIMIT 5000
+            """) { r in
+            index.connect(self.string(r,0),self.string(r,1),self.string(r,2),self.string(r,3),
+                          self.string(r,4),self.string(r,5),self.integer(r,6),sqlite3_column_double(r,7))
+        }
+        links = index
+        return index
+    }
+
     func combined(_ code:String, now:Double) -> [PhraseLinks.Result] {
         guard code.count >= 4 else { return [] }
-        if links == nil {
-            let index = PhraseLinks()
-            sql("""
-                SELECT a.word,a.code,(SELECT code FROM aliases WHERE word=a.word AND length(code)=length(a.word) LIMIT 1),
-                       b.word,b.code,(SELECT code FROM aliases WHERE word=b.word AND length(code)=length(b.word) LIMIT 1),
-                       p.uses,min(a.updated,b.updated) AS last_used
-                FROM pairs p JOIN words a ON p.prev=a.word JOIN words b ON p.word=b.word
-                WHERE p.uses>0 ORDER BY last_used DESC,p.uses DESC LIMIT 5000
-                """) { r in
-                index.connect(self.string(r,0),self.string(r,1),self.string(r,2),self.string(r,3),
-                              self.string(r,4),self.string(r,5),self.integer(r,6),sqlite3_column_double(r,7))
-            }
-            links = index
-        }
-        return links?.matches(code,now:now) ?? []
+        return phraseLinks().matches(code,now:now)
     }
 
     // Search the existing word index, never the host application's document.
