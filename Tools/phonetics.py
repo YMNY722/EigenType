@@ -1,7 +1,8 @@
 """Build the local pinyin spellings and phrase boundaries from the shipped Rime data."""
 from pathlib import Path
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
+from math import log1p
 
 root = Path('Vendor/Data/cn_dicts')
 def records(name):
@@ -68,6 +69,34 @@ def pairs():
                 if ambiguous.get(code,0)>1 and (len(a)>=2 or count>=2500):
                     yield (code,a,b,count)
 db.executemany('insert or ignore into context values(?,?,?,?)',sorted(pairs()))
+# Train an interpolated character model on the bundled phrases only. Store
+# the discounted log lift above the shorter history, not raw corpus counts.
+# P(c|ab) / P(c|b) = count(abc) * count(b) / (count(ab) * count(bc)).
+counts = Counter()
+for source in ('base', 'ext'):
+    for phrase, _, frequency in records(source):
+        if len(phrase) < 2: continue
+        # Dictionary frequencies vary by orders of magnitude across sources.
+        weight = log1p(max(1, frequency))
+        for i, ch in enumerate(phrase):
+            counts[ch] += weight
+            if i >= 1: counts[phrase[i-1:i+1]] += weight
+            if i >= 2: counts[phrase[i-2:i+1]] += weight
+
+total = sum(n for g,n in counts.items() if len(g) == 1)
+def gains():
+    for g,n in counts.items():
+        if len(g) == 1: continue
+        # Interpolate with the shorter history when evidence is scarce.
+        prior = counts[g[:-1]] * counts[g[1:]] / (total if len(g)==2 else counts[g[1]])
+        support = n / (n + 12)
+        gain = log1p(support * (n / prior - 1))
+        if gain * support >= 0.45:
+            yield g, round(min(7, gain) * support * 100)
+db.execute("DROP TABLE IF EXISTS grams")
+db.execute("CREATE TABLE grams(gram TEXT PRIMARY KEY, gain INTEGER) WITHOUT ROWID")
+db.executemany("INSERT INTO grams VALUES(?,?)", sorted(gains()))
+print(db.execute("SELECT count(*) FROM grams").fetchone()[0], "language model entries")
 db.commit()
 print(len(letters),'syllables,',len(sounds),'words,',db.execute('select count(*) from context').fetchone()[0],'context rules')
 db.close()

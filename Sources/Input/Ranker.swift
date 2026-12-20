@@ -126,6 +126,7 @@ final class Ranker {
         let exact = chineseInput && code.count >= 3 ? spell.readings(code) : []
         let spelled = raw == letters && raw.allSatisfy { $0.isRoman || $0 == "'" }
             && (!exact.isEmpty || spell.fullySpelled(preedit,han:base.first ?? ""))
+        var preferenceKeys = Set<String>()
         var customKeys = Set<String>()
         var chosenMixes = Set<String>()
         var abbreviation = false
@@ -159,6 +160,9 @@ final class Ranker {
                 let w = hit.word
                 if w.kind == 2 || hit.source == 3 || w.pinned { customKeys.insert(w.text) }
                 if w.picks > 0 && spelled { chosenMixes.insert(w.text) }
+                if w.picks > 0 && chineseInput && w.text.allSatisfy(\.isHan) {
+                    preferenceKeys.insert(w.code)
+                }
                 let days = max(0,time - w.updated) / 86400
                 let frequency = min(18,log2(1+Double(w.uses))*4)
                 let deliberate = min(14,Double(w.picks)*6)
@@ -272,6 +276,10 @@ final class Ranker {
             }
         }
         if useContext && chineseInput && spelled, let sentence,
+           let choice = spell.languageChoice(sentence,syllables:syllables,in:context,exact:exact,singles:base) {
+            pool.append(choice)
+        }
+        if useContext && chineseInput && spelled, let sentence,
            let revised = contextual.resolve(syllables,in:sentence,context:context,
                 links:options.sentences && syllables.count >= 2 ? db.phraseLinks() : nil) {
             pool.append(revised)
@@ -292,6 +300,18 @@ final class Ranker {
                 var alternative = item
                 alternative.score = min(item.score, 92)
                 return alternative
+            }
+        }
+        // Resolve a learned full spelling even when the user entered initials.
+        // Only consult pairs for personal words that are actually in the pool.
+        for key in preferenceKeys {
+            let bias = db.preferenceScores(key,left:context.left,now:time)
+            if !bias.isEmpty {
+                for i in pool.indices where pool[i].origin != .pinned && pool[i].origin != .system {
+                    if let adjustment = bias[pool[i].text] {
+                        pool[i].score = min(179,pool[i].score + adjustment)
+                    }
+                }
             }
         }
         var seen = Set<String>()

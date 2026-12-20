@@ -99,6 +99,76 @@ final class SpellingAid {
         return query("SELECT leftPart,rightPart,weight FROM context WHERE code=? AND leftPart IN (\(marks(suffixes.count)))",keys:[code]+suffixes)
     }
 
+    // Estimate the gain over a shorter history at each word boundary.
+    // Keep the decoder's internal word frequencies as the prior. Only the
+    // two- and three-character windows crossing the boundary add evidence.
+    func languageChoice(_ source:String, syllables:[String], in context:Surroundings,
+                        exact:[Reading], singles:[String]) -> Choice? {
+        let chars = Array(source), n = chars.count
+        guard n == syllables.count, (1...18).contains(n), chars.allSatisfy(\.isHan),
+              n > 2 || !context.isEmpty else { return nil }
+        let left = String(context.left.suffix(2)), right = String(context.right.prefix(2))
+        var alternatives = [String:[String]]()
+        if n > 2 {
+            // Look up all ambiguous two-syllable spans in a single query.
+            let codes = Set((1..<n).map { syllables[$0-1]+syllables[$0] })
+            let words = query("SELECT code,word,weight FROM sound WHERE code IN (\(marks(codes.count))) AND length(word)=2 AND weight>=500 ORDER BY weight DESC",keys:Array(codes))
+            for r in words { alternatives[r.code,default:[]].append(r.word) }
+        }
+        struct Span {
+            let range:Range<Int>
+            let words:[String]
+            let windows:[[String]]
+        }
+        var spans = [Span](), keys = Set<String>()
+        func join(_ a:String, _ b:String) -> [String] {
+            guard let last = a.last, let first = b.first, last.isHan, first.isHan else { return [] }
+            var result = [String(last)+String(first)]
+            if a.count >= 2 { result.append(String(a.suffix(2))+String(first)) }
+            if b.count >= 2 { result.append(String(last)+String(b.prefix(2))) }
+            return result
+        }
+        func add(_ range:Range<Int>, _ options:[String]) {
+            let original = String(chars[range])
+            let words = [original] + options.filter { $0.count == range.count && $0 != original }.prefix(6)
+            guard words.count > 1 else { return }
+            let before = String((left + String(chars[..<range.lowerBound])).suffix(2))
+            let after = String((String(chars[range.upperBound...]) + right).prefix(2))
+            let windows = words.map { join(before,$0) + join($0,after) }
+            for grams in windows { keys.formUnion(grams) }
+            spans.append(Span(range:range,words:words,windows:windows))
+        }
+        if !context.isEmpty {
+            add(0..<n,n == 1 ? singles.filter { $0.first?.isHan == true } : exact.map(\.word))
+        }
+        for i in 1..<n {
+            guard let options = alternatives[syllables[i-1]+syllables[i]],
+                  options.contains(String(chars[i-1...i])) else { continue }
+            add((i-1)..<(i+1),options)
+        }
+        guard !keys.isEmpty else { return nil }
+        let rows = query("SELECT gram,'',gain FROM grams WHERE gram IN (\(marks(keys.count)))",keys:Array(keys))
+        let gains = Dictionary(uniqueKeysWithValues:rows.map { ($0.code,Double($0.weight)/100) })
+        var best:Choice?
+        for span in spans {
+            let scores = span.windows.map { grams in grams.reduce(0.0) { $0 + (gains[$1] ?? 0) } }
+            guard let winner = scores.indices.max(by:{scores[$0]<scores[$1]}) else { continue }
+            let runner = scores.indices.filter{$0 != winner}.map{ scores[$0] }.max() ?? 0
+            let margin = scores[winner] - runner
+            // Avoid replacing a fluent phrase on the strength of one weak bigram.
+            guard scores[winner] >= 1.5, margin >= (n > 2 ? 1.6 : 0.85),
+                  span.windows[winner].contains(where:{ $0.count == 3 && gains[$0] != nil }) ||
+                    (n <= 2 && margin >= 2.6) else { continue }
+            var output = chars
+            output.replaceSubrange(span.range,with:span.words[winner])
+            let score = 109 + min(18,margin*5)
+            if score > best?.score ?? 0 {
+                best = Choice(text:String(output),origin:.context,score:score)
+            }
+        }
+        return best
+    }
+
     /// Keep each unchanged section on a valid syllable boundary. This permits
     /// a wrong letter to have split a syllable in the original decoder output.
     private func repairs(_ input:String) -> [String:Edit] {

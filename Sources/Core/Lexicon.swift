@@ -14,7 +14,7 @@ enum Location {
     static let center = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Applications/EigenType.app", isDirectory: true)
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.6.4"
+    static let build = "1.7.0"
 }
 
 extension Character {
@@ -133,6 +133,12 @@ final class Lexicon {
             prev TEXT REFERENCES words(word) ON DELETE CASCADE,
             word TEXT REFERENCES words(word) ON DELETE CASCADE,
             uses INTEGER NOT NULL, PRIMARY KEY(prev,word)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS preferences(
+            code TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, cue TEXT NOT NULL,
+            weight REAL NOT NULL, updated REAL NOT NULL, PRIMARY KEY(code,a,b,cue)) WITHOUT ROWID;
+        CREATE TRIGGER IF NOT EXISTS forget_preference AFTER DELETE ON words BEGIN
+            DELETE FROM preferences WHERE a=OLD.word OR b=OLD.word OR cue=OLD.word;
+        END;
         CREATE TABLE IF NOT EXISTS options(name TEXT PRIMARY KEY, value INTEGER NOT NULL);
         """
         if sqlite3_exec(handle, schema, nil, nil, nil) != SQLITE_OK { failure() }
@@ -183,6 +189,77 @@ final class Lexicon {
     }
     func set(_ name: String, _ on: Bool) {
         sql("INSERT OR REPLACE INTO options VALUES(?,?)", [name, on ? 1 : 0])
+    }
+
+    // A sparse pairwise logistic model. A and B are stored in canonical
+    // order so choosing the reverse updates the same parameters.
+    struct Preference {
+        let code:String, a:String, b:String, cue:String
+        var weight:Double, updated:Double
+        var key:[Any] { [code,a,b,cue] }
+        func value(at now:Double) -> Double {
+            weight * exp(-max(0,now-updated)/(60*86400))
+        }
+    }
+
+    private func preferences(_ code:String) -> [Preference] {
+        var result = [Preference]()
+        sql("SELECT a,b,cue,weight,updated FROM preferences WHERE code=?",[code]) { r in
+            result.append(Preference(code:code,a:self.string(r,0),b:self.string(r,1),cue:self.string(r,2),
+                                     weight:sqlite3_column_double(r,3),updated:sqlite3_column_double(r,4)))
+        }
+        return result
+    }
+
+    func preferenceScores(_ code:String, left:String, now:Double) -> [String:Double] {
+        var scores = [String:Double]()
+        for row in preferences(code) where row.cue.isEmpty || left.hasSuffix(row.cue) {
+            let delta = row.value(at:now) * (row.cue.isEmpty && !left.isEmpty ? 6 : 11)
+            scores[row.a,default:0] += delta
+            scores[row.b,default:0] -= delta
+        }
+        return scores.mapValues { max(-26,min(26,$0)) }
+    }
+
+    func savePreferences(_ rows:[Preference]) {
+        guard !rows.isEmpty, sql("BEGIN IMMEDIATE") else { return }
+        for row in rows {
+            let ok = row.updated == 0
+                ? sql("DELETE FROM preferences WHERE code=? AND a=? AND b=? AND cue=?",row.key)
+                : sql("INSERT OR REPLACE INTO preferences VALUES(?,?,?,?,?,?)",row.key+[row.weight,row.updated])
+            if !ok { sql("ROLLBACK"); return }
+        }
+        sql("COMMIT")
+    }
+
+    // Learn only from an actual choice between two homophones, never from
+    // merely showing a prediction. The context feature comes from an IME
+    // commit, never an arbitrary substring read from the host application.
+    func prefer(_ chosen:String, over other:String, previous:String) -> [Preference] {
+        guard !other.isEmpty, chosen != other, chosen.count == other.count,
+              chosen.allSatisfy(\.isHan), other.allSatisfy(\.isHan) else { return [] }
+        let code = Spelling(chosen).full
+        guard code == Spelling(other).full else { return [] }
+        let cue = previous.count <= 8 && previous.allSatisfy(\.isHan) ? previous : ""
+        let a = min(chosen,other), b = max(chosen,other)
+        let existing = preferences(code).filter { $0.a == a && $0.b == b }
+        let rows = (cue.isEmpty ? [""] : ["",cue]).map { key in
+            existing.first { $0.cue == key } ?? Preference(code:code,a:a,b:b,cue:key,weight:0,updated:0)
+        }
+        let now = Date().timeIntervalSince1970
+        let direction = chosen == a ? 1.0 : -1.0
+        // A context-specific correction should transfer only weakly elsewhere.
+        let features = cue.isEmpty ? [1.0] : [0.3,1.0]
+        let margin = zip(rows,features).reduce(0.0) { $0 + $1.0.value(at:now) * $1.1 }
+        let step = 2.6 * direction / (1 + exp(direction * margin))
+        let updated = zip(rows,features).map { row, feature -> Preference in
+            var next = row
+            next.weight = max(-2.5,min(2.5,row.value(at:now) + step * feature))
+            next.updated = now
+            return next
+        }
+        savePreferences(updated)
+        return rows
     }
 
     func neighbors(for code:String) -> [(String,String,Int)] {
@@ -393,7 +470,7 @@ final class Lexicon {
         sql("UPDATE words SET pinned=? WHERE word=?", [on ? 1 : 0,text])
     }
     func remove(_ text: String) { invalidateLinks(); sql("DELETE FROM words WHERE word=?", [text]) }
-    func clear() { invalidateLinks(); sql("DELETE FROM words"); sql("PRAGMA wal_checkpoint(TRUNCATE)") }
+    func clear() { invalidateLinks(); sql("DELETE FROM preferences"); sql("DELETE FROM words"); sql("PRAGMA wal_checkpoint(TRUNCATE)") }
     func undo(_ text: String, before: Word?, previous: String) {
         invalidateLinks()
         guard let live = get(text), live.uses == (before?.uses ?? 0) + 1 else { return }

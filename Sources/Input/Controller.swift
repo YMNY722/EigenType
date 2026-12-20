@@ -11,6 +11,7 @@ final class ZhiciInputController: IMKInputController {
     private var caret = 0
     private var confirmed = [Piece]()
     private var candidates = [Choice]()
+    private var initialSuggestion = ""
     // Keep one expanded page ready so pressing Down does not rerun the decoder.
     private static let initialLimit = 28
     private var page = 0, selected = 0, requested = initialLimit
@@ -70,7 +71,7 @@ final class ZhiciInputController: IMKInputController {
     private func reset() {
         raw = ""; caret = 0; page = 0; selected = 0; expanded = false; navigated = false
         filter = .normal
-        confirmed.removeAll(); candidates.removeAll()
+        confirmed.removeAll(); candidates.removeAll(); initialSuggestion = ""
         nearby = Surroundings(); ranker.endComposition()
         CandidatePanel.shared.dismiss(self)
         ZCReset()
@@ -209,6 +210,7 @@ final class ZhiciInputController: IMKInputController {
         let text = parts.map(\.text).joined()
         let keys = parts.map(\.code).joined()
         let left = nearby.left
+        let offered = initialSuggestion
         reset()
         write(text)
         if !literal && learning && !ranker.options.privateMode && keys != text {
@@ -216,7 +218,7 @@ final class ZhiciInputController: IMKInputController {
         }
         if learning {
             let knownEnglish = ranker.english[text.lowercased()]?.lowercased() == text.lowercased()
-            learner.record(parts,explicit:explicit,options:ranker.options,isDomain:ranker.known.contains(text) || knownEnglish,literal:literal,left:left)
+            learner.record(parts,explicit:explicit,options:ranker.options,isDomain:ranker.known.contains(text) || knownEnglish,literal:literal,left:left,offered:offered)
             sentence.append(text,counted:learner.lastCounted,options:ranker.options)
         } else { sentence.end(); learner.boundary() }
     }
@@ -225,6 +227,11 @@ final class ZhiciInputController: IMKInputController {
     }
     private func choose(_ i:Int,explicit:Bool) {
         guard visible.indices.contains(i) else { return }
+        if confirmed.isEmpty {
+            if let top = candidates.first, ![.pinned,.system,.completion].contains(top.origin) {
+                initialSuggestion = top.text
+            } else { initialSuggestion = "" }
+        }
         let value = visible[i]
         let used = value.index.map { Int(ZCConsumed(raw.lowercased(),Int32($0))) } ?? raw.count
         let n = used > 0 ? used : raw.count

@@ -167,7 +167,7 @@ struct GeneralView: View {
                 .onChange(of:center.status) { st in if st == .selected { typing = true } }
                 Text("个性化").font(.headline).padding(.top,1)
                 Card {
-                    SettingRow("记住选词","根据使用频率、最近选择和前词搭配调整顺序。",center.bind("learning",\.learning))
+                    SettingRow("记住选词","主动改选同音词后，优先考虑你的选择，降低原首选的排名。偏好仅保存在本机。",center.bind("learning",\.learning))
                         .disabled(center.options.privateMode)
                     Divider()
                     SettingRow("自动学习术语","识别分段确认的专业词、重复搭配和英文项目名。",center.bind("compounds",\.compounds))
@@ -178,7 +178,7 @@ struct GeneralView: View {
                     Divider()
                     SettingRow("拼音纠错","漏字母、颠倒或误按邻键时，提供带「纠错」标记的候选。",center.bind("correction",\.correction))
                     Divider()
-                    SettingRow("根据上下文选词","临时参考当前光标前 40、后 16 个字符，帮助区分同音词。",center.bind("contextual",\.contextual))
+                    SettingRow("根据上下文选词","本地语言模型结合光标前后文字和当前拼音，帮助区分同音词。",center.bind("contextual",\.contextual))
                         .disabled(center.options.privateMode)
                     Divider()
                     SettingRow("科研词库","优先提供机器学习、语音和图像处理领域的词汇。",center.bind("professional",\.professional))

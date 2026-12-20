@@ -41,35 +41,42 @@ final class Learning {
     private var seen: [String: Int] = [:]
     private var lastTime: TimeInterval = 0
     private var remaining = 0
-    private var erasedWord: String?
+    private var erasedWord: (text:String,previous:String)?
+    private var preferenceUndo = [Lexicon.Preference]()
     private var changes: [(String, Word?, String)] = []
     var lastCounted:Set<String> { Set(changes.map { $0.0 }) }
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     var previous: String { now - lastTime < 12 ? recent.last?.text ?? "" : "" }
     init(_ db: Lexicon) { self.db = db }
-    func boundary() { recent.removeAll(); changes.removeAll(); remaining = 0; erasedWord = nil; lastTime = 0 }
+    func boundary() { recent.removeAll(); changes.removeAll(); remaining = 0; preferenceUndo.removeAll(); erasedWord = nil; lastTime = 0 }
     func forgetTransient() { boundary(); seen.removeAll() }
+    private func undoLast() {
+        for (text,word,prev) in changes.reversed() { db.undo(text,before:word,previous:prev) }
+        db.savePreferences(preferenceUndo)
+        preferenceUndo.removeAll()
+    }
     func erased() {
         guard remaining > 0 && now - lastTime < 12 else { boundary(); return }
         remaining -= 1
         recent.removeAll()
         if remaining == 0 {
-            erasedWord = changes.first?.0
-            for (text,word,prev) in changes.reversed() { db.undo(text, before: word, previous: prev) }
+            erasedWord = changes.first.map { ($0.0,$0.2) }
+            undoLast()
             changes.removeAll()
         }
     }
 
-    func record(_ pieces: [Piece], explicit: Bool, options: Options, isDomain: Bool = false, literal: Bool = false, left:String = "") {
+    func record(_ pieces: [Piece], explicit: Bool, options: Options, isDomain: Bool = false, literal: Bool = false, left:String = "", offered:String = "") {
         var text = pieces.map(\.text).joined()
         var code = pieces.map(\.code).joined()
         guard !options.privateMode, options.learning, Vocabulary.allowed(text) else { boundary(); return }
         if now - lastTime >= 12 { boundary() }
         var prev = previous
-        var corrected = false
-        if !literal, let erasedWord, erasedWord != text, erasedWord.count == text.count,
-           text.allSatisfy(\.isHan), erasedWord.allSatisfy(\.isHan) {
-            corrected = Spelling(erasedWord).full == Spelling(text).full
+        var rejected = ""
+        if !literal, let erasedWord, erasedWord.text != text, erasedWord.text.count == text.count,
+           text.allSatisfy(\.isHan), erasedWord.text.allSatisfy(\.isHan),
+           Spelling(erasedWord.text).full == Spelling(text).full {
+            rejected = erasedWord.text; prev = erasedWord.previous
         }
         erasedWord = nil
         // Backspacing an incorrect suffix and typing its homophone is one
@@ -81,13 +88,14 @@ final class Learning {
             if left.hasSuffix(kept), replacement != prior.0 {
                 let spelling = Spelling(replacement).full
                 if spelling == Spelling(prior.0).full {
-                    for (word,old,previous) in changes.reversed() { db.undo(word,before:old,previous:previous) }
+                    undoLast()
                     text = replacement; code = spelling; prev = prior.2
-                    corrected = true
+                    rejected = prior.0
                 }
             }
         }
         changes.removeAll()
+        preferenceUndo.removeAll()
         func note(_ entry: String, _ key: String, picked: Bool, term: Bool, following: String = "") {
             changes.append((entry, db.get(entry), following))
             db.learn(entry, typed: key, explicit: picked, term: term, previous: following)
@@ -107,7 +115,12 @@ final class Learning {
             if seen[text, default:0] < 2 { boundary(); return }
         }
         if !options.compounds && (literal || pieces.count > 1) { boundary(); return }
-        note(text, code, picked: corrected || explicit || pieces.count > 1, term: nativeTerm || literal, following: prev)
+        let picked = !rejected.isEmpty || explicit || pieces.count > 1
+        note(text, code, picked: picked, term: nativeTerm || literal, following: prev)
+        if picked && chinese && !literal {
+            let cue = options.contextual && (left.isEmpty || left.hasSuffix(prev)) ? prev : ""
+            preferenceUndo = db.prefer(text,over:rejected.isEmpty ? offered : rejected,previous:cue)
+        }
         if options.compounds && pieces.count > 1 {
             for part in pieces where part.text.count > 1 && Vocabulary.allowed(part.text) {
                 note(part.text, part.code, picked: false, term: Vocabulary.technical(part.text))
