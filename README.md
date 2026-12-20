@@ -5,7 +5,7 @@
 <p align="center">自动学习新词和常用搭配 · 结合上下文推荐同音词 · 离线输入，个人词库只留在本机</p>
 
 <p align="center">
-  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.6.3/EigenType-1.6.3-macOS-arm64.dmg"><strong>下载 EigenType 1.6.3</strong></a> ·
+  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.6.4/EigenType-1.6.4-macOS-arm64.dmg"><strong>下载 EigenType 1.6.4</strong></a> ·
   <a href="#安装与启用">安装指南</a> ·
   <a href="#数据与隐私">数据与隐私</a> ·
   <a href="https://github.com/YMNY722/EigenType/releases">所有版本</a>
@@ -46,11 +46,11 @@
 ## 安装与启用
 
 1. 确认「关于本机」中显示的是 Apple 芯片。当前安装包面向 macOS 13 及以上版本，暂未提供 Intel 版。
-2. [下载安装包](https://github.com/YMNY722/EigenType/releases/download/v1.6.3/EigenType-1.6.3-macOS-arm64.dmg)，双击磁盘映像，打开里面的「EigenType」。
+2. [下载安装包](https://github.com/YMNY722/EigenType/releases/download/v1.6.4/EigenType-1.6.4-macOS-arm64.dmg)，双击磁盘映像，打开里面的「EigenType」。
 3. 点击 **安装到这台 Mac**。EigenType 会将设置应用和输入法安装到当前用户目录。若出现「启用输入法」，再点击一次。
 4. 在屏幕右上角的输入法菜单选择 **EigenType**，也可以在设置应用中点击「切换到 EigenType」。打开「文本编辑」或设置页的试打框，输入 `nihao` 并按空格确认。
 
-> **首次打开提示**　1.6.3 使用本地签名，尚未使用 Apple Developer ID 签名或通过 Apple 公证。macOS 可能阻止首次打开。请先核对下载来源，阅读 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)，也可以选择[从源码构建](#从源码构建)。
+> **首次打开提示**　1.6.4 使用本地签名，尚未使用 Apple Developer ID 签名或通过 Apple 公证。macOS 可能阻止首次打开。请先核对下载来源，阅读 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)，也可以选择[从源码构建](#从源码构建)。
 
 **菜单中没有 EigenType？** 打开「系统设置 → 键盘 → 文字输入 → 编辑」，点击「＋」添加 EigenType。若仍未出现，保存工作后注销并重新登录。
 
@@ -98,6 +98,19 @@ EigenType 作为独立输入源与苹果简体拼音、ABC 等输入源共存。
 
 较长文章可以分批处理。「从文字学习」每次分析前 16,000 字，最多展示约 100 个片段。如果应用不支持读取选区，直接粘贴即可。
 
+## 直接输入表情
+
+在中文输入状态下，输入 `emoji` 就能看到常用表情。按 ↓ 展开，方向键移动，空格确认，也可以按数字键直接选。想保留输入的英文字母，直接按回车。
+
+| 想输入 | 按键 |
+| --- | --- |
+| 😂 | `emojixiaoku` 后按空格 |
+| 👍 | `emojidianzan` 后按空格 |
+| ❤️ | `emojiaixin` 或 `emojiheart` 后按空格 |
+| 🚀 | `emojirocket` 后按空格 |
+
+直接输入 `xiaoku`、`dianzan`、`aixin` 也会在中文候选旁显示对应表情。可在设置中关闭「表情符号候选」。
+
 ## 键盘和候选栏
 
 候选栏默认每行 5 项。支持鼠标点选、触控板滚动和键盘翻页。展开动画还在播放时就能选词或收起面板。开启 macOS 的「减弱动态效果」后，EigenType 会跟随系统设置。
@@ -141,7 +154,7 @@ EigenType 作为独立输入源与苹果简体拼音、ABC 等输入源共存。
 
 ## 更新与移除
 
-**从 1.6.0、1.6.1 或 1.6.2 升级**　打开新版磁盘映像中的 EigenType，切换到其他输入源后点击「更新到 1.6.3」。已有的个人词库、置顶词和设置会继续保留。
+**从 1.6.0 至 1.6.3 升级**　打开新版磁盘映像中的 EigenType，切换到其他输入源后点击「更新到 1.6.4」。已有的个人词库、置顶词和设置会继续保留。
 
 先切换到其他输入源。需要重新安装时，在「使用帮助」中点击「重新安装」。如需卸载，在同一页面点击「移除输入法」。移除操作会保留设置应用和个人词库，便于以后重新安装。如果还要删除个人词条，请在移除前按需导出并清空记忆。
 

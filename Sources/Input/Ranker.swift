@@ -93,6 +93,13 @@ final class Ranker {
             return base.filter { auxiliary.tone($0.text) == n }
         case .normal: break
         }
+        if options.emoji, raw == code, code.hasPrefix("emoji") {
+            let key = String(code.dropFirst(5))
+            let icons = auxiliary.emoji(key,search:true)
+            more = false
+            preedit = key.isEmpty ? "emoji" : "emoji " + key
+            return icons.map { Choice(text:$0,origin:.emoji) } + [Choice(text:raw,origin:.literal)]
+        }
         if raw.first == "u", raw.count > 1, raw.dropFirst().allSatisfy({ "hspnzx".contains($0) }) {
             let strokes = String(raw.dropFirst())
             let list = auxiliary.strokes(strokes,limit:limit)
@@ -110,11 +117,6 @@ final class Ranker {
             pool.append(Choice(text:t,origin:.base,index:i,score:100 - Double(i)*5))
         }
         if options.professional { pool += domains[code] ?? [] }
-        if options.emoji, let top = base.first, top.count > 1, code.count >= 3 {
-            if let icon = auxiliary.emoji(top).first {
-                pool.append(Choice(text:icon,origin:.emoji,score:87))
-            }
-        }
         if !options.privateMode && options.replacements, let phrase = replacements[raw], !phrase.isEmpty {
             pool.append(Choice(text:phrase,origin:.system,score:180))
         }
@@ -294,6 +296,17 @@ final class Ranker {
         }
         var seen = Set<String>()
         var result = pool.sorted { $0.score > $1.score }.filter { seen.insert($0.text).inserted }
+        // Put a matching emoji on the first page without replacing the
+        // default conversion or changing how much pinyin that conversion uses.
+        if options.emoji, chineseInput, code.count >= 2, let first = result.first {
+            let icons = auxiliary.emoji(code,preferred:first.text).filter { !seen.contains($0) }
+            if let icon = icons.first {
+                result.insert(Choice(text:icon,origin:.emoji),at:min(2,result.count))
+                if icons.count > 1 {
+                    result.insert(contentsOf:icons.dropFirst().prefix(3).map { Choice(text:$0,origin:.emoji) },at:min(5,result.count))
+                }
+            }
+        }
         if result.isEmpty { result = [Choice(text:raw,origin:.literal)] }
         if let first=result.first {
             if first.origin == .correction, let fix=repairs.first(where:{$0.word==first.text}) {

@@ -196,7 +196,7 @@ struct GeneralView: View {
                     SettingRow("系统自定义短语","匹配 macOS 的文本替换短语，不写入个人词库。",center.bind("replacements",\.replacements))
                         .disabled(center.options.privateMode)
                     Divider()
-                    SettingRow("表情符号候选","",center.bind("emoji",\.emoji))
+                    SettingRow("表情符号候选","输入 emoji 展开常用表情，接着打拼音搜索，例如 emojixiaoku。",center.bind("emoji",\.emoji))
                 }
             }.padding(1)
         }
