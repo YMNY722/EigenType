@@ -9,8 +9,8 @@
   <key>CFBundleDisplayName</key><string>EigenType</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.7.0</string>
-  <key>CFBundleVersion</key><string>170</string>
+  <key>CFBundleShortVersionString</key><string>1.7.6</string>
+  <key>CFBundleVersion</key><string>176</string>
   <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>LSUIElement</key><true/>
   <key>LSHasLocalizedDisplayName</key><true/>
@@ -22,7 +22,7 @@
   <key>TISIntendedLanguage</key><string>zh-Hans</string>
   <key>TICapsLockLanguageSwitchCapable</key><true/>
   <key>tsInputMethodCharacterRepertoireKey</key><array><string>Hans</string><string>Latn</string></array>
-  <key>tsInputMethodIconFileKey</key><string>MenuIcon.pdf</string>
+  <key>tsInputMethodIconFileKey</key><string>EigenTypeMark.pdf</string>
   <key>ComponentInputModeDict</key>
   <dict>
     <key>tsInputModeListKey</key>
@@ -33,8 +33,8 @@
         <key>tsInputModeIsVisibleKey</key><true/>
         <key>tsInputModePrimaryInScriptKey</key><true/>
         <key>tsInputModeScriptKey</key><string>smSimpChinese</string>
-        <key>tsInputModeMenuIconFileKey</key><string>MenuIcon.pdf</string>
-        <key>tsInputModePaletteIconFileKey</key><string>MenuIcon.pdf</string>
+        <key>tsInputModeMenuIconFileKey</key><string>EigenTypeMark.pdf</string>
+        <key>tsInputModePaletteIconFileKey</key><string>EigenTypeMark.pdf</string>
         <key>TISIntendedLanguage</key><string>zh-Hans</string>
       </dict>
     </dict>
