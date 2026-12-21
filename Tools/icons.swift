@@ -43,10 +43,10 @@ for n in [16,32,128,256,512] { try drawIcon(n,n,""); try drawIcon(n,2*n,"@2x") }
 
 // A solid silhouette keeps the ribbon and both open counters legible at menu-bar size.
 var box = CGRect(x:0,y:0,width:20,height:20)
-let menu = CGContext(base.appendingPathComponent("MenuIcon.pdf") as CFURL,mediaBox:&box,nil)!
+let menu = CGContext(base.appendingPathComponent("EigenTypeMark.pdf") as CFURL,mediaBox:&box,nil)!
 menu.beginPDFPage(nil)
-menu.translateBy(x:2.3,y:17.5)
-menu.scaleBy(x:0.155,y:-0.15)
+menu.translateBy(x:4.0,y:15.8)
+menu.scaleBy(x:0.120,y:-0.116)
 let mark = CGMutablePath()
 func line(_ x:CGFloat,_ y:CGFloat) { mark.addLine(to:CGPoint(x:x,y:y)) }
 func curve(_ a:CGFloat,_ b:CGFloat,_ c:CGFloat,_ d:CGFloat,_ x:CGFloat,_ y:CGFloat) {
