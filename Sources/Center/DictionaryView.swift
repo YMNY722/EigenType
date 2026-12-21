@@ -154,7 +154,7 @@ struct HelpView: View {
                         Text("连续选中「稀疏」和「矩阵」，中间不另加空格或标点。再输入 xsjz，看看「稀疏矩阵」的排序。也可以先选「策略」和「蒸馏」，再试 clzl。")
                         Text("英文缩写保留常用大小写。输入 llm 可选 LLM，直接按回车则输入小写原文。")
                         Text("输入框按音节显示拼音，空格仅用于显示。标有「纠错」的词可以用空格确认，其他候选仍可选。")
-                        Text("分开选过的词马上可以连打。遇到标点、回车或停顿约一秒，EigenType 还会在后台提取术语和常用表达。")
+                        Text("分开选过的词马上可以连打。遇到标点、回车或停顿约五秒，EigenType 还会在后台提取术语和常用表达。")
                         Text("选中文字后，可从应用的「服务」菜单点「用 EigenType 学习所选文字」，或粘贴到「从文字学习」中勾选片段。EigenType 输入法菜单中的「学习选中文字」会直接提取并记住词语。")
                         Text("遇到不想保留的词，在个人词库中点右侧菜单即可忘记。")
                             .foregroundStyle(.secondary)
@@ -213,5 +213,49 @@ struct HelpView: View {
                 catch { center.error = error.localizedDescription }
             }
         } message: { Text("输入法将移到废纸篓。保留个人词库和设置应用，方便以后重新安装。") }
+    }
+}
+
+struct CleanupView: View {
+    @EnvironmentObject var center: Center
+    @Environment(\.dismiss) private var dismiss
+
+    private func restore(_ item:Lexicon.Retired?) {
+        center.db.restoreMemory(item)
+        center.notify()
+        if center.retired.isEmpty { dismiss() }
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text("已清理的记忆").font(.title2.bold())
+            Text("疑似误选的词已停止参与个人推荐。误拼只停用显示的输入码。恢复后，自动清理会保留该项。")
+                .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            ScrollView {
+                LazyVStack(spacing:0) {
+                    ForEach(center.retired) { item in
+                        HStack(spacing:12) {
+                            VStack(alignment:.leading,spacing:5) {
+                                HStack {
+                                    Text(item.word).font(.headline).lineLimit(1)
+                                    if !item.code.isEmpty {
+                                        Text(item.code).font(.system(.body,design:.monospaced))
+                                            .foregroundStyle(.secondary).strikethrough()
+                                    }
+                                }
+                                Text(item.reason).font(.callout).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("恢复") { restore(item) }
+                        }.padding(.vertical,10)
+                        Divider()
+                    }
+                }.padding(.trailing,10)
+            }
+            HStack {
+                Button("全部恢复") { restore(nil) }.disabled(center.retired.isEmpty)
+                Spacer()
+                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width:520,height:452)
     }
 }

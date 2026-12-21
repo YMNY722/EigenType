@@ -76,6 +76,12 @@ enum Installer {
         }
         try replace(next,at:Location.input,id:bundle)
         try enable()
+        // Start the replacement in the background before the next switch.
+        // Registration alone does not create an InputMethodKit server.
+        let launch = NSWorkspace.OpenConfiguration()
+        launch.activates = false
+        launch.addsToRecentItems = false
+        NSWorkspace.shared.openApplication(at:Location.input,configuration:launch)
     }
     static func installCenter(_ staged:URL) throws {
         let fm = FileManager.default
@@ -101,8 +107,11 @@ enum Installer {
         } else { try fm.moveItem(at:next,to:destination) }
     }
     private static func stop() {
-        for proc in NSRunningApplication.runningApplications(withBundleIdentifier:bundle) {
-            proc.terminate()
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier:bundle)
+        for proc in running { proc.terminate() }
+        let deadline = Date(timeIntervalSinceNow:2)
+        while running.contains(where: { !$0.isTerminated }) && Date() < deadline {
+            RunLoop.main.run(until:Date(timeIntervalSinceNow:0.05))
         }
     }
     static func uninstall() throws {

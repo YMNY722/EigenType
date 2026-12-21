@@ -22,6 +22,7 @@ enum SectionID: String, CaseIterable, Identifiable {
     @Published var search = ""
     @Published var filter = -1
     @Published var items = [Word]()
+    @Published var retired = [Lexicon.Retired]()
     @Published var total = 0
     @Published var terms = 0
     @Published var notice = ""
@@ -96,6 +97,7 @@ enum SectionID: String, CaseIterable, Identifiable {
     }
     func reload() {
         items = db.browse(search,filter:filter)
+        retired = options.privateMode ? [] : db.retired()
         (total,terms) = db.counts()
     }
     func notify() {

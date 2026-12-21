@@ -36,6 +36,7 @@ struct ZhiciCenter: App {
 }
 
 struct RootView:View {
+    @State private var showRetired = false
     @EnvironmentObject var center:Center
     var body: some View {
         HStack(spacing:0) {
@@ -86,6 +87,10 @@ struct RootView:View {
                             .buttonStyle(.borderedProminent).controlSize(.large)
                             .disabled(center.busy || center.status == .selected)
                     } else if center.section == .vocabulary {
+                        if !center.retired.isEmpty {
+                            Button("已清理 · \(center.retired.count)") { showRetired = true }
+                                .help("查看或恢复自动清理的词条和误拼")
+                        }
                         Menu {
                             Button("导入词表…") { center.loadTerms() }
                             Button("导出词表…") { center.saveTerms() }.disabled(center.total == 0)
@@ -113,6 +118,7 @@ struct RootView:View {
                 .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
                 .background(Color(nsColor:.windowBackgroundColor))
         }
+        .sheet(isPresented:$showRetired) { CleanupView().environmentObject(center) }
         .sheet(isPresented:$center.showEditor) { EditWord(item:center.editing).environmentObject(center) }
     }
 }
@@ -173,7 +179,7 @@ struct GeneralView: View {
                     SettingRow("自动学习术语","识别分段确认的专业词、重复搭配和英文项目名。",center.bind("compounds",\.compounds))
                         .disabled(!center.options.learning || center.options.privateMode)
                     Divider()
-                    SettingRow("从已输入的句子学习","相邻选词立即用于连打，句末或停顿约一秒后提取术语和常用表达。",center.bind("sentences",\.sentences))
+                    SettingRow("从已输入的句子学习","相邻选词立即用于连打，句末或停顿约五秒后提取术语和常用表达。",center.bind("sentences",\.sentences))
                         .disabled(!center.options.learning || center.options.privateMode)
                     Divider()
                     SettingRow("拼音纠错","漏字母、颠倒或误按邻键时，提供带「纠错」标记的候选。",center.bind("correction",\.correction))
