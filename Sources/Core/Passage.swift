@@ -7,6 +7,7 @@ struct Fragment: Identifiable {
     var text: String
     var kind: Kind
     var follows: String = ""
+    var repeated = false
     var id: String { text }
     var label: String { kind == .term ? "术语" : "常用表达" }
 }
@@ -25,8 +26,8 @@ enum Passage {
         "分解","对比","分配","建模","加权","偏好","特征","分支","解耦","映射","分割","匹配","注意力","方差",
         "机制","蒸馏","剪枝","分数","消融","采集","迭代","卷积","打分","对话","切分","检验","数据库"
     ]
-    private static let limits: Set<String> = ["这个","现在","时候","情况","一下","还有","什么","问题","东西","结果","这里","可以","应该","觉得","请问","大家","你们","我们","这样","一个","都是","能够","已经","然后","自己","需要","真正","怎么","不用","这是","如何"]
-    private static let modal: Set<String> = ["能","会","要","可以","能够","需要","应该","真的","已经","还","也","就","再","想","有","得","可能","更","到底"]
+    fileprivate static let limits: Set<String> = ["这个","现在","时候","情况","一下","还有","什么","问题","东西","结果","这里","可以","应该","觉得","请问","大家","你们","我们","这样","一个","都是","能够","已经","然后","自己","需要","真正","怎么","不用","这是","如何"]
+    fileprivate static let modal: Set<String> = ["能","会","要","可以","能够","需要","应该","真的","已经","还","也","就","再","想","有","得","可能","更","到底"]
     private static let noise: Set<String> = ["吗","嘛","呢","啊","吧","呀","了","的"]
     private static func technical(_ text:String) -> Bool {
         Vocabulary.technical(text) || (text.count >= 3 && suffixes.contains { text.hasSuffix($0) })
@@ -164,37 +165,49 @@ final class RecurringPhrases {
     func reset() { once.removeAll() }
 
     func observe(_ input:String, excluding known:Set<String>) -> [Fragment] {
-        guard input.count >= 4 else { return [] }
-        let tokenizer = NLTokenizer(unit:.word)
-        tokenizer.setLanguage(.simplifiedChinese)
-        tokenizer.string = input
-        var tokens = [String]()
-        tokenizer.enumerateTokens(in:input.startIndex..<input.endIndex) { range,_ in
-            tokens.append(String(input[range]))
+        guard input.count >= 3 else { return [] }
+        let tagger = NLTagger(tagSchemes:[.lexicalClass])
+        let range = input.startIndex..<input.endIndex
+        tagger.string = input
+        tagger.setLanguage(.simplifiedChinese,range:range)
+        var tokens = [String](), terms = Set<String>()
+        tagger.enumerateTags(in:range,unit:.word,scheme:.lexicalClass,options:[.omitWhitespace,.omitPunctuation]) { tag,r in
+            let word = String(input[r])
+            // Recover short terms that macOS splits into single characters.
+            if let last = tokens.last, last.count == 1, word.count == 1,
+               Vocabulary.technicalEndings.contains(last+word) { terms.insert(last+word) }
+            if (2...8).contains(word.count), word.allSatisfy(\.isHan),
+               !Passage.limits.contains(word), !Vocabulary.functionWords.contains(word),
+               tag == .noun || Vocabulary.technicalEndings.contains(word) { terms.insert(word) }
+            tokens.append(word)
             return true
         }
-        guard tokens.count > 1 else { return [] }
-        var current = Set<String>()
+        var current = terms
         let particles:Set<String> = ["和","的","在","了","有","一个","就","是","也","把","对","跟","到","与","被","但","而","这个","那个"]
         for i in tokens.indices where !particles.contains(tokens[i]) {
             var candidate = tokens[i]
             for j in (i+1)..<min(tokens.count,i+5) {
                 candidate += tokens[j]
                 if candidate.count > 9 { break }
-                if candidate.count < 4 || particles.contains(tokens[j]) { continue }
+                if candidate.count < 4 || particles.contains(tokens[j]) || Passage.modal.contains(tokens[j]) || tokens[j] == "不" { continue }
                 if candidate.allSatisfy(\.isHan) && input.contains(candidate) { current.insert(candidate) }
             }
         }
         let shared = current.intersection(once)
         if once.count+current.count > 1800 { once.removeAll(keepingCapacity:true) }
         once.formUnion(current)
+        // A containing sentence may itself be in the dictionary. It does
+        // not count as a separate entry for the repeated word inside it.
+        let words = shared.intersection(terms).subtracting(known).sorted().map {
+            Fragment(text:$0,kind:.term,repeated:true)
+        }
         var promoted = [Fragment]()
-        for text in shared.sorted(by:{ $0.count == $1.count ? $0 < $1 : $0.count > $1.count }) {
+        for text in shared.subtracting(terms).sorted(by:{ $0.count == $1.count ? $0 < $1 : $0.count > $1.count }) {
             if known.contains(where:{ $0.contains(text) }) || promoted.contains(where:{ $0.text.contains(text) }) { continue }
             if text == input && input.count > 7 { continue }
-            promoted.append(Fragment(text:text,kind:.expression))
+            promoted.append(Fragment(text:text,kind:.expression,repeated:true))
             if promoted.count == 3 { break }
         }
-        return promoted
+        return words + promoted
     }
 }

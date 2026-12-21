@@ -14,7 +14,7 @@ enum Location {
     static let center = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Applications/EigenType.app", isDirectory: true)
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.7.0"
+    static let build = "1.7.6"
 }
 
 extension Character {
@@ -106,6 +106,8 @@ final class Lexicon {
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private(set) var error: String?
     let directory: URL
+    // Shared by the IMK clients for this process. Never persist one-off inputs.
+    var pendingWords = Set<String>()
 
     init(directory: URL = Location.root) {
         self.directory = directory
@@ -133,12 +135,30 @@ final class Lexicon {
             prev TEXT REFERENCES words(word) ON DELETE CASCADE,
             word TEXT REFERENCES words(word) ON DELETE CASCADE,
             uses INTEGER NOT NULL, PRIMARY KEY(prev,word)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS recent_choices(
+            code TEXT NOT NULL, cue TEXT NOT NULL, word TEXT NOT NULL REFERENCES words(word) ON DELETE CASCADE,
+            updated REAL NOT NULL, PRIMARY KEY(code,cue)) WITHOUT ROWID;
+        CREATE TRIGGER IF NOT EXISTS forget_recent_cue AFTER DELETE ON words BEGIN
+            DELETE FROM recent_choices WHERE cue=OLD.word;
+        END;
         CREATE TABLE IF NOT EXISTS preferences(
             code TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, cue TEXT NOT NULL,
             weight REAL NOT NULL, updated REAL NOT NULL, PRIMARY KEY(code,a,b,cue)) WITHOUT ROWID;
         CREATE TRIGGER IF NOT EXISTS forget_preference AFTER DELETE ON words BEGIN
             DELETE FROM preferences WHERE a=OLD.word OR b=OLD.word OR cue=OLD.word;
         END;
+        CREATE TABLE IF NOT EXISTS cleanup(
+            word TEXT NOT NULL REFERENCES words(word) ON DELETE CASCADE,
+            code TEXT NOT NULL, reason TEXT NOT NULL, restored INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(word,code)) WITHOUT ROWID;
+        CREATE TEMP VIEW hidden_memory AS
+            SELECT c.* FROM cleanup c JOIN words w ON w.word=c.word
+            WHERE c.restored=0 AND w.kind<>2 AND w.pinned=0
+              AND (c.code<>'' OR (w.picks=0 AND w.uses<3));
+        CREATE TEMP VIEW active_words AS SELECT w.* FROM words w WHERE NOT EXISTS
+            (SELECT 1 FROM hidden_memory h WHERE h.word=w.word AND h.code='');
+        CREATE TEMP VIEW active_aliases AS SELECT a.* FROM aliases a WHERE a.source<>2 OR NOT EXISTS
+            (SELECT 1 FROM hidden_memory h WHERE h.word=a.word AND h.code=a.code);
         CREATE TABLE IF NOT EXISTS options(name TEXT PRIMARY KEY, value INTEGER NOT NULL);
         """
         if sqlite3_exec(handle, schema, nil, nil, nil) != SQLITE_OK { failure() }
@@ -232,14 +252,18 @@ final class Lexicon {
         sql("COMMIT")
     }
 
-    // Learn only from an actual choice between two homophones, never from
-    // merely showing a prediction. The context feature comes from an IME
-    // commit, never an arbitrary substring read from the host application.
-    func prefer(_ chosen:String, over other:String, previous:String) -> [Preference] {
+    // Initials can identify a choice between words with different readings.
+    // Scope that feedback to the shortcut, never to either full spelling.
+    static func comparisonKey(_ chosen:String, _ other:String, typed:String) -> String? {
         guard !other.isEmpty, chosen != other, chosen.count == other.count,
-              chosen.allSatisfy(\.isHan), other.allSatisfy(\.isHan) else { return [] }
-        let code = Spelling(chosen).full
-        guard code == Spelling(other).full else { return [] }
+              chosen.allSatisfy(\.isHan), other.allSatisfy(\.isHan) else { return nil }
+        let a = Spelling(chosen), b = Spelling(other)
+        let key = Spelling.normalize(typed)
+        if key.count >= 2 && key == a.short && key == b.short { return key }
+        return a.full == b.full ? a.full : nil
+    }
+    func prefer(_ chosen:String, over other:String, previous:String, typed:String = "") -> [Preference] {
+        guard let code = Self.comparisonKey(chosen,other,typed:typed) else { return [] }
         let cue = previous.count <= 8 && previous.allSatisfy(\.isHan) ? previous : ""
         let a = min(chosen,other), b = max(chosen,other)
         let existing = preferences(code).filter { $0.a == a && $0.b == b }
@@ -265,9 +289,9 @@ final class Lexicon {
     func neighbors(for code:String) -> [(String,String,Int)] {
         var result = [(String,String,Int)]()
         sql("""
-            SELECT p.prev,p.word,p.uses FROM aliases a JOIN pairs p ON a.word=p.word
-            JOIN words w ON p.word=w.word
-            WHERE a.code=? AND p.uses>0 AND (p.uses>=2 OR w.picks>0 OR w.kind=2 OR w.pinned=1)
+            SELECT p.prev,p.word,p.uses FROM active_aliases a JOIN pairs p ON a.word=p.word
+            JOIN active_words w ON p.word=w.word
+            WHERE a.code=? AND NOT EXISTS (SELECT 1 FROM hidden_memory h WHERE h.word=p.prev AND h.code='') AND p.uses>0 AND (p.uses>=2 OR w.picks>0 OR w.kind=2 OR w.pinned=1)
             ORDER BY p.uses DESC LIMIT 32
             """,[code]) { row in
                 result.append((self.string(row,0), self.string(row,1), self.integer(row,2)))
@@ -280,9 +304,9 @@ final class Lexicon {
         let condition = prefix ? "a.code > ? AND a.code < ?" : "a.code = ?"
         let params: [Any] = prefix ? [previous, code, code + "{"] : [previous, code]
         sql("""
-            SELECT w.*,a.source,ifnull(p.uses,0) FROM aliases AS a
-            JOIN words AS w ON a.word=w.word
-            LEFT JOIN pairs AS p ON p.prev=? AND p.word=w.word
+            SELECT w.*,a.source,ifnull(p.uses,0) FROM active_aliases AS a
+            JOIN active_words AS w ON a.word=w.word
+            LEFT JOIN pairs AS p ON p.prev=? AND p.word=w.word AND NOT EXISTS (SELECT 1 FROM hidden_memory h WHERE h.word=p.prev AND h.code='')
             WHERE \(condition)
             ORDER BY w.pinned DESC,ifnull(p.uses,0) DESC,w.updated DESC LIMIT 32
             """, params) { s in
@@ -298,10 +322,10 @@ final class Lexicon {
         if let links { return links }
         let index = PhraseLinks()
         sql("""
-            SELECT a.word,a.code,(SELECT code FROM aliases WHERE word=a.word AND length(code)=length(a.word) LIMIT 1),
-                   b.word,b.code,(SELECT code FROM aliases WHERE word=b.word AND length(code)=length(b.word) LIMIT 1),
+            SELECT a.word,a.code,(SELECT code FROM active_aliases WHERE word=a.word AND length(code)=length(a.word) LIMIT 1),
+                   b.word,b.code,(SELECT code FROM active_aliases WHERE word=b.word AND length(code)=length(b.word) LIMIT 1),
                    p.uses,min(a.updated,b.updated) AS last_used
-            FROM pairs p JOIN words a ON p.prev=a.word JOIN words b ON p.word=b.word
+            FROM pairs p JOIN active_words a ON p.prev=a.word JOIN active_words b ON p.word=b.word
             WHERE p.uses>0 ORDER BY last_used DESC,p.uses DESC LIMIT 5000
             """) { r in
             index.connect(self.string(r,0),self.string(r,1),self.string(r,2),self.string(r,3),
@@ -321,7 +345,7 @@ final class Lexicon {
         guard (2...10).contains(prefix.count) else { return [] }
         var suffixes = [String]()
         sql("""
-            SELECT word FROM words WHERE word>? AND word<? AND kind IN (1,3)
+            SELECT word FROM active_words WHERE word>? AND word<? AND kind IN (1,3)
             ORDER BY uses DESC, updated DESC LIMIT 12
             """,[prefix,prefix+"\u{10ffff}"]) { s in
             let suffix = String(self.string(s,0).dropFirst(prefix.count))
@@ -337,9 +361,9 @@ final class Lexicon {
         let placeholders = Array(repeating:"?",count:codes.count).joined(separator:",")
         var chosen = [String:String]()
         sql("""
-            SELECT a.code,w.word FROM aliases a JOIN words w ON a.word=w.word
+            SELECT a.code,w.word FROM active_aliases a JOIN active_words w ON a.word=w.word
             WHERE a.code IN (\(placeholders)) AND (w.kind>0 OR w.picks>0 OR w.uses>=3 OR w.pinned=1
-               OR (length(w.word)>=2 AND EXISTS(SELECT 1 FROM pairs p WHERE p.prev=w.word)))
+               OR (length(w.word)>=2 AND EXISTS(SELECT 1 FROM pairs p JOIN active_words next ON next.word=p.word WHERE p.prev=w.word)))
             ORDER BY w.pinned DESC,w.picks DESC,w.uses DESC,w.updated DESC
             """,Array(codes)) { row in
             let key = self.string(row,0)
@@ -360,19 +384,19 @@ final class Lexicon {
         var conditions: [String] = []
         var args: [Any] = []
         if !query.isEmpty {
-            conditions.append("(instr(lower(word),?)>0 OR word IN (SELECT word FROM aliases WHERE instr(code,?)>0))")
+            conditions.append("(instr(lower(word),?)>0 OR word IN (SELECT word FROM active_aliases WHERE instr(code,?)>0))")
             args += [query.lowercased(), query.lowercased()]
         }
         if filter >= 0 { conditions.append(filter == 4 ? "pinned=1" : "kind=\(filter)") }
         let wh = conditions.isEmpty ? "" : " WHERE " + conditions.joined(separator: " AND ")
-        sql("SELECT * FROM words" + wh + " ORDER BY pinned DESC, updated DESC, word LIMIT ?", args + [limit]) { s in
+        sql("SELECT * FROM active_words" + wh + " ORDER BY pinned DESC, updated DESC, word LIMIT ?", args + [limit]) { s in
             result.append(self.word(s))
         }
         return result
     }
     func counts() -> (Int, Int) {
         var counts = (0,0)
-        sql("SELECT count(*),sum(kind=1) FROM words") { s in
+        sql("SELECT count(*),sum(kind=1) FROM active_words") { s in
             counts = (self.integer(s,0), self.integer(s,1))
         }
         return counts
@@ -390,19 +414,55 @@ final class Lexicon {
         if code.count > 1 || manual || text.count == 1 { alias(code, text, manual ? 3 : 2) }
     }
 
+    struct Selection {
+        let word: String
+        let updated: Double
+    }
+    struct Change {
+        let text: String
+        let old: Word?
+        let previous: String
+        let code: String
+        let source: Int?
+        let cue: String?
+        let priorChoice: Selection?
+    }
+
+    func selection(_ code:String, cue:String?) -> Selection? {
+        var result: Selection?
+        let query = cue == nil ? "SELECT word,updated FROM recent_choices WHERE code=? ORDER BY updated DESC LIMIT 1"
+                               : "SELECT word,updated FROM recent_choices WHERE code=? AND cue=?"
+        sql(query, cue.map { [code,$0] } ?? [code]) { r in
+            result = Selection(word:self.string(r,0),updated:sqlite3_column_double(r,1))
+        }
+        return result
+    }
+
     /// Updating counts when a word is actually committed avoids learning previews.
-    func learn(_ text: String, typed: String, explicit: Bool, term: Bool, previous: String = "") {
+    @discardableResult
+    func learn(_ text: String, typed: String, explicit: Bool, term: Bool, previous: String = "",
+               choiceCue: String? = nil) -> Change? {
         let code = Spelling.normalize(typed)
+        guard sql("BEGIN IMMEDIATE") else { return nil }
         let before = get(text)
+        var source: Int?
+        if before != nil && code.count >= 2 {
+            sql("SELECT source FROM aliases WHERE code=? AND word=?", [code,text]) { source = self.integer($0,0) }
+        }
+        let cue = explicit && code.count >= 2 && text.count >= 2 && text.allSatisfy(\.isHan) ? choiceCue : nil
+        let prior = cue.flatMap { selection(code,cue:$0) }
         let form = before == nil ? Spelling(text) : nil
         let display = form?.full.isEmpty == false ? form!.full : code
-        guard sql("BEGIN IMMEDIATE") else { return }
         let ok = sql("""
             INSERT INTO words VALUES(?,?,1,?,?,?,0)
             ON CONFLICT(word) DO UPDATE SET uses=uses+1,picks=picks+excluded.picks,
             updated=excluded.updated,kind=max(kind,excluded.kind)
             """, [text, display, explicit ? 1 : 0, Date().timeIntervalSince1970, term ? 1 : 0])
-        if !ok { sql("ROLLBACK"); return }
+        if !ok { sql("ROLLBACK"); return nil }
+        if let cue {
+            sql("INSERT OR REPLACE INTO recent_choices VALUES(?,?,?,?)",
+                [code,cue,text,Date().timeIntervalSince1970])
+        }
         if let form { addKeys(text, form, code, manual: false) }
         else if code.count >= 2 { alias(code,text,2) }
         if !previous.isEmpty && previous != text && previous.count <= 8 && text.count <= 10 {
@@ -412,7 +472,8 @@ final class Lexicon {
                 ON CONFLICT(prev,word) DO UPDATE SET uses=uses+1
                 """, [text, previous])
         }
-        sql("COMMIT")
+        guard sql("COMMIT") else { sql("ROLLBACK"); return nil }
+        return Change(text:text,old:before,previous:previous,code:code,source:source,cue:cue,priorChoice:prior)
     }
 
     /// Store reusable fragments only. A word selected during this same clause
@@ -424,7 +485,9 @@ final class Lexicon {
         let allowed = Set(fragments.map(\.text))
         for f in fragments {
             let old = get(f.text)
-            if old?.kind == 2 { continue }
+            // A tentative word must not be promoted by a second pass over
+            // the same clause, or resurrected after it was forgotten.
+            if old?.kind == 2 || (old == nil && counted.contains(f.text)) { continue }
             let skip = old != nil && (counted.contains(f.text) || onlyNew)
             let k = old?.kind == 1 ? 1 : f.kind.rawValue
             if skip {
@@ -435,8 +498,8 @@ final class Lexicon {
             } else {
                 let form = Spelling(f.text)
                 guard !form.full.isEmpty else { continue }
-                guard sql("INSERT INTO words VALUES(?,?,1,0,?,?,0)",
-                          [f.text,form.full,Date().timeIntervalSince1970,k]) else { sql("ROLLBACK"); return 0 }
+                guard sql("INSERT INTO words VALUES(?,?,?,0,?,?,0)",
+                          [f.text,form.full,f.repeated ? 2 : 1,Date().timeIntervalSince1970,k]) else { sql("ROLLBACK"); return 0 }
                 addKeys(f.text,form,"",manual:false)
             }
             if !f.follows.isEmpty && allowed.contains(f.follows) && f.follows != f.text {
@@ -461,6 +524,7 @@ final class Lexicon {
             INSERT INTO words VALUES(?,?,0,0,?,2,?) ON CONFLICT(word) DO UPDATE SET
             code=excluded.code, updated=excluded.updated, kind=2, pinned=excluded.pinned
             """, [text,key,Date().timeIntervalSince1970,pinned ? 1 : 0])
+        sql("DELETE FROM cleanup WHERE word=?", [text])
         sql("DELETE FROM aliases WHERE word=?", [text])
         addKeys(text,form,key,manual:true)
         sql("COMMIT")
@@ -470,19 +534,124 @@ final class Lexicon {
         sql("UPDATE words SET pinned=? WHERE word=?", [on ? 1 : 0,text])
     }
     func remove(_ text: String) { invalidateLinks(); sql("DELETE FROM words WHERE word=?", [text]) }
-    func clear() { invalidateLinks(); sql("DELETE FROM preferences"); sql("DELETE FROM words"); sql("PRAGMA wal_checkpoint(TRUNCATE)") }
-    func undo(_ text: String, before: Word?, previous: String) {
+    func clear() { pendingWords.removeAll(); invalidateLinks(); sql("DELETE FROM preferences"); sql("DELETE FROM words"); sql("PRAGMA wal_checkpoint(TRUNCATE)") }
+    func undo(_ change:Change) {
         invalidateLinks()
-        guard let live = get(text), live.uses == (before?.uses ?? 0) + 1 else { return }
-        if let old = before {
-            guard sql("BEGIN IMMEDIATE") else { return }
+        let text = change.text, previous = change.previous
+        guard let live = get(text), live.uses == (change.old?.uses ?? 0) + 1,
+              sql("BEGIN IMMEDIATE") else { return }
+        if let cue = change.cue, selection(change.code,cue:cue)?.word == text {
+            if let prior = change.priorChoice {
+                sql("INSERT OR REPLACE INTO recent_choices VALUES(?,?,?,?)",
+                    [change.code,cue,prior.word,prior.updated])
+            } else {
+                sql("DELETE FROM recent_choices WHERE code=? AND cue=?",[change.code,cue])
+            }
+        }
+        if let old = change.old {
             sql("UPDATE words SET uses=?,picks=?,updated=?,kind=? WHERE word=?",
                 [old.uses, old.picks, old.updated, old.kind, text])
+            if change.code.count >= 2 {
+                if let source = change.source {
+                    sql("UPDATE aliases SET source=? WHERE code=? AND word=?", [source,change.code,text])
+                } else {
+                    sql("DELETE FROM aliases WHERE code=? AND word=? AND source=2", [change.code,text])
+                }
+            }
             if !previous.isEmpty && previous != text {
                 sql("UPDATE pairs SET uses=uses-1 WHERE prev=? AND word=?", [previous,text])
                 sql("DELETE FROM pairs WHERE prev=? AND word=? AND uses<=0", [previous,text])
             }
-            sql("COMMIT")
         } else if live.kind != 2 { remove(text) }
+        sql("COMMIT")
+    }
+}
+
+// A blank code removes just the personal boosts for a word. A nonempty code
+// removes only a mistyped alias. All original counts and links stay intact.
+extension Lexicon {
+    struct Retired: Identifiable {
+        let word:String, code:String, reason:String
+        var id:[String] { [word,code] }
+    }
+
+    func retired() -> [Retired] {
+        var result = [Retired]()
+        sql("SELECT word,code,reason FROM hidden_memory ORDER BY code,word") { s in
+            result.append(Retired(word:self.string(s,0),code:self.string(s,1),reason:self.string(s,2)))
+        }
+        return result
+    }
+
+    func restoreMemory(_ item:Retired?) {
+        if let item {
+            sql("UPDATE cleanup SET restored=1 WHERE word=? AND code=?", [item.word,item.code])
+        } else {
+            sql("UPDATE cleanup SET restored=1 WHERE restored=0")
+        }
+        invalidateLinks()
+    }
+
+    func reviewMemory(known:@escaping (String,String)->Bool, typo:@escaping (String,String)->Bool) -> Int {
+        guard !options().privateMode else { return 0 }
+        var findings = [Retired]()
+        // Require a later, deliberate choice on the identical full spelling.
+        // An alternate pronunciation, a shortcut or mere rarity is insufficient.
+        let eligible = """
+            w.uses=1 AND w.picks=0 AND w.pinned=0 AND w.kind IN (0,1)
+            AND NOT EXISTS(SELECT 1 FROM cleanup c WHERE c.word=w.word)
+            AND NOT EXISTS(SELECT 1 FROM aliases m WHERE m.word=w.word AND m.source=3)
+            """
+        sql("""
+            SELECT w.word,w.code,w.kind,b.word,b.picks,b.updated-w.updated,
+                EXISTS(SELECT 1 FROM preferences p WHERE p.code=w.code AND p.cue=''
+                   AND ((p.a=b.word AND p.b=w.word AND p.weight>0)
+                     OR (p.b=b.word AND p.a=w.word AND p.weight<0)))
+            FROM words w JOIN aliases a ON a.code=w.code AND a.source=2
+            JOIN words b ON b.word=a.word AND b.code=w.code
+            WHERE \(eligible) AND b.picks>0 AND b.updated>w.updated
+              AND EXISTS(SELECT 1 FROM aliases old WHERE old.word=w.word AND old.code=w.code AND old.source=2)
+            """) { s in
+            let old = self.string(s,0), code = self.string(s,1), winner = self.string(s,3)
+            guard winner.allSatisfy(\.isHan), !known(code,old) else { return }
+            let han = old.filter(\.isHan)
+            if han.count == 1 && old.filter(\.isRoman).count >= 2 && old.filter(\.isRoman).allSatisfy(\.isUppercase)
+                && self.integer(s,4) >= 2 && known(code,winner) && !Vocabulary.technicalEndings.contains(han) {
+                findings.append(Retired(word:old,code:"",reason:"疑似英文缩写误拆，后来多次改选了中文词"))
+                return
+            }
+            guard self.integer(s,2)==0, han==old, old.count==winner.count,
+                  !Vocabulary.technical(old), !Vocabulary.functionWords.contains(old) else { return }
+            let gap = sqlite3_column_double(s,5)
+            let direct = gap <= 12 && self.integer(s,6) != 0
+            let phrase = old.count >= 4 && gap <= 600 && zip(old,winner).filter { $0 != $1 }.count == 1
+            if direct || phrase {
+                findings.append(Retired(word:old,code:"",reason:"仅自动上屏一次，随后改选了同音词"))
+            }
+        }
+        sql("""
+            SELECT w.word,w.code,a.code FROM words w JOIN aliases a ON a.word=w.word
+            WHERE \(eligible) AND w.kind=0 AND a.source=2 AND a.code<>w.code
+              AND length(w.word)>=2 AND length(a.code)>length(w.word)
+            """) { s in
+            let word = self.string(s,0), full = self.string(s,1), alias = self.string(s,2)
+            guard word.allSatisfy(\.isHan), !Vocabulary.technical(word),
+                  typo(alias,full), known(full,word) else { return }
+            findings.append(Retired(word:word,code:alias,reason:"疑似误拼，保留全拼 \(full) 和简拼"))
+        }
+        guard !findings.isEmpty, sql("BEGIN IMMEDIATE") else { return 0 }
+        guard !options().privateMode else { sql("ROLLBACK"); return 0 }
+        var added = 0
+        for item in findings {
+            // Recheck eligibility inside the transaction in case typing continued.
+            guard sql("""
+                INSERT OR IGNORE INTO cleanup(word,code,reason)
+                SELECT word,?,? FROM words w WHERE w.word=? AND \(eligible)
+                """,[item.code,item.reason,item.word]) else { sql("ROLLBACK"); return 0 }
+            added += Int(sqlite3_changes(handle))
+        }
+        guard sql("COMMIT") else { sql("ROLLBACK"); return 0 }
+        invalidateLinks()
+        return added
     }
 }

@@ -3,6 +3,11 @@ import Foundation
 struct Piece {
     let text: String
     let code: String
+    // A segment can be clicked even when the final segment uses Space.
+    var selected: Bool? = nil
+    // Preserve the original keys for editing, never use a repaired typo as an alias.
+    var correctedCode: String? = nil
+    var learningCode: String { correctedCode ?? code }
 }
 
 struct Vocabulary {
@@ -38,93 +43,123 @@ struct Vocabulary {
 final class Learning {
     let db: Lexicon
     private var recent: [Piece] = []
-    private var seen: [String: Int] = [:]
     private var lastTime: TimeInterval = 0
     private var remaining = 0
     private var erasedWord: (text:String,previous:String)?
+    private var committed: (text:String,previous:String)?
+    private var pendingAdded = Set<String>()
     private var preferenceUndo = [Lexicon.Preference]()
-    private var changes: [(String, Word?, String)] = []
-    var lastCounted:Set<String> { Set(changes.map { $0.0 }) }
+    private var changes = [Lexicon.Change]()
+    var lastCounted:Set<String> { Set(changes.map { $0.text }).union(pendingAdded) }
+    var editableCount:Int { now - lastTime < 12 ? remaining : 0 }
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     var previous: String { now - lastTime < 12 ? recent.last?.text ?? "" : "" }
     init(_ db: Lexicon) { self.db = db }
-    func boundary() { recent.removeAll(); changes.removeAll(); remaining = 0; preferenceUndo.removeAll(); erasedWord = nil; lastTime = 0 }
-    func forgetTransient() { boundary(); seen.removeAll() }
-    private func undoLast() {
-        for (text,word,prev) in changes.reversed() { db.undo(text,before:word,previous:prev) }
-        db.savePreferences(preferenceUndo)
-        preferenceUndo.removeAll()
+    func boundary() {
+        recent.removeAll(); changes.removeAll(); preferenceUndo.removeAll()
+        pendingAdded.removeAll(); committed = nil; erasedWord = nil
+        remaining = 0; lastTime = 0
     }
+    func forgetTransient() { boundary(); db.pendingWords.removeAll() }
+    private func repeated(_ word:String) -> Bool {
+        if db.pendingWords.count >= 1200 { db.pendingWords.removeAll(keepingCapacity:true) }
+        if !db.pendingWords.insert(word).inserted { return true }
+        pendingAdded.insert(word)
+        return false
+    }
+    // Retract the last conversion on the first edit, even when only its
+    // suffix changes. Keep the old text briefly for comparing a replacement.
     func erased() {
-        guard remaining > 0 && now - lastTime < 12 else { boundary(); return }
+        guard editableCount > 0 else { boundary(); return }
         remaining -= 1
         recent.removeAll()
-        if remaining == 0 {
-            erasedWord = changes.first.map { ($0.0,$0.2) }
-            undoLast()
-            changes.removeAll()
-        }
+        guard let last = committed else { return }
+        committed = nil
+        erasedWord = last
+        for change in changes.reversed() { db.undo(change) }
+        db.savePreferences(preferenceUndo)
+        db.pendingWords.subtract(pendingAdded)
+        changes.removeAll(); preferenceUndo.removeAll(); pendingAdded.removeAll()
     }
 
     func record(_ pieces: [Piece], explicit: Bool, options: Options, isDomain: Bool = false, literal: Bool = false, left:String = "", offered:String = "") {
         var text = pieces.map(\.text).joined()
-        var code = pieces.map(\.code).joined()
-        guard !options.privateMode, options.learning, Vocabulary.allowed(text) else { boundary(); return }
+        var code = pieces.map(\.learningCode).joined()
+        guard !options.privateMode, options.learning else { boundary(); return }
+        func note(_ entry: String, _ key: String, picked: Bool, term: Bool, following: String = "", cue: String? = nil) {
+            if let change = db.learn(entry,typed:key,explicit:picked,term:term,previous:following,choiceCue:cue) {
+                changes.append(change)
+            }
+        }
+        func noteSegments(restricted:Bool) {
+            for (i,part) in pieces.enumerated() where part.text.count > 1 && Vocabulary.allowed(part.text) {
+                if restricted && (part.text.count > 8 || !part.text.allSatisfy(\.isHan)
+                    || Vocabulary.functionWords.contains(part.text)) { continue }
+                let picked = part.selected ?? (i < pieces.count-1 || explicit)
+                note(part.text,part.learningCode,picked:picked,term:Vocabulary.technical(part.text),cue:picked ? "" : nil)
+            }
+        }
+        // If a complete sentence is not eligible, keep the shorter Chinese
+        // segments the user deliberately converted, never the entire message.
+        let blocked = text.count >= 6 && !isDomain && text.allSatisfy(\.isHan) &&
+            (Vocabulary.functionWords.contains { $0.count > 1 && text.hasPrefix($0) }
+             || text.contains { "吗呢了".contains($0) } || text.hasPrefix("请"))
+        if blocked || !Vocabulary.allowed(text) {
+            boundary()
+            guard options.compounds, !literal, pieces.count > 1 else { return }
+            noteSegments(restricted:true)
+            committed = (text,"")
+            lastTime = now
+            remaining = text.count
+            return
+        }
         if now - lastTime >= 12 { boundary() }
         var prev = previous
         var rejected = ""
-        if !literal, let erasedWord, erasedWord.text != text, erasedWord.text.count == text.count,
-           text.allSatisfy(\.isHan), erasedWord.text.allSatisfy(\.isHan),
-           Spelling(erasedWord.text).full == Spelling(text).full {
+        if remaining == 0, !literal, let erasedWord, Lexicon.comparisonKey(text,erasedWord.text,typed:code) != nil {
             rejected = erasedWord.text; prev = erasedWord.previous
         }
-        erasedWord = nil
         // Backspacing an incorrect suffix and typing its homophone is one
         // deliberate correction. Never learn text copied from the host.
-        if options.compounds && !literal, let prior = changes.first, remaining > 0,
-           remaining + text.count == prior.0.count, prior.0.allSatisfy(\.isHan), text.allSatisfy(\.isHan) {
-            let kept = String(prior.0.prefix(remaining))
+        if options.compounds && !literal, let prior = erasedWord, remaining > 0, prior.text.count <= 12,
+           remaining + text.count == prior.text.count, prior.text.allSatisfy(\.isHan), text.allSatisfy(\.isHan) {
+            let kept = String(prior.text.prefix(remaining))
             let replacement = kept + text
-            if left.hasSuffix(kept), replacement != prior.0 {
+            if left.hasSuffix(kept), replacement != prior.text {
                 let spelling = Spelling(replacement).full
-                if spelling == Spelling(prior.0).full {
-                    undoLast()
-                    text = replacement; code = spelling; prev = prior.2
-                    rejected = prior.0
+                if spelling == Spelling(prior.text).full {
+                    text = replacement; code = spelling; prev = prior.previous
+                    rejected = prior.text
                 }
             }
         }
         changes.removeAll()
         preferenceUndo.removeAll()
-        func note(_ entry: String, _ key: String, picked: Bool, term: Bool, following: String = "") {
-            changes.append((entry, db.get(entry), following))
-            db.learn(entry, typed: key, explicit: picked, term: term, previous: following)
-        }
+        pendingAdded.removeAll()
+        erasedWord = nil
+        committed = (text,prev)
+        remaining = pieces.reduce(0) { $0 + $1.text.count }
+        lastTime = now
         let chinese = text.allSatisfy(\.isHan)
-        if chinese && text.count >= 6 && !isDomain && (Vocabulary.functionWords.contains(where:{
-            $0.count > 1 && text.hasPrefix($0)
-        }) || text.contains(where:{ "吗呢了".contains($0) }) || text.hasPrefix("请")) {
-            boundary(); return
-        }
         let nativeTerm = isDomain || Vocabulary.technical(text) || pieces.count > 1
-        // Lowercase English entered with Return is intentional raw input. Learn
-        // it after repetition, without letting a one-off spelling replace Chinese.
-        if literal && !nativeTerm && db.get(text) == nil {
-            guard options.compounds else { boundary(); return }
-            seen[text, default:0] += 1
-            if seen[text, default:0] < 2 { boundary(); return }
-        }
         if !options.compounds && (literal || pieces.count > 1) { boundary(); return }
         let picked = !rejected.isEmpty || explicit || pieces.count > 1
-        note(text, code, picked: picked, term: nativeTerm || literal, following: prev)
-        if picked && chinese && !literal {
-            let cue = options.contextual && (left.isEmpty || left.hasSuffix(prev)) ? prev : ""
-            preferenceUndo = db.prefer(text,over:rejected.isEmpty ? offered : rejected,previous:cue)
+        let deliberate = picked && chinese && !literal
+        // A new inferred phrase or an unrecognized literal is weaker evidence
+        // than a click. Require a second, non-retracted use before saving it.
+        let inferred = !picked && !nativeTerm && (text.count >= 4 || pieces.first?.correctedCode != nil)
+        if (literal && !isDomain || inferred) && db.get(text) == nil && !repeated(text) {
+            recent.removeAll()
+            return
+        }
+        let cue = options.contextual && prev.count <= 8 && prev.allSatisfy(\.isHan)
+            && (left.isEmpty || left.hasSuffix(prev)) ? prev : ""
+        note(text,code,picked:picked,term:nativeTerm || literal,following:prev,cue:deliberate ? cue : nil)
+        if deliberate {
+            preferenceUndo = db.prefer(text,over:rejected.isEmpty ? offered : rejected,previous:cue,typed:code)
         }
         if options.compounds && pieces.count > 1 {
-            for part in pieces where part.text.count > 1 && Vocabulary.allowed(part.text) {
-                note(part.text, part.code, picked: false, term: Vocabulary.technical(part.text))
-            }
+            noteSegments(restricted:false)
         }
         if options.compounds && (Vocabulary.combinable(text) || text.count == 1 && chinese) {
             var merged = text, jointCode = code
@@ -136,9 +171,8 @@ final class Learning {
                 merged = old.text + merged
                 jointCode = old.code + jointCode
                 guard merged.count <= 12, Vocabulary.allowed(merged) else { break }
-                // Separate commits may be an intentional respelling of an
-                // existing phrase. Require a competing full spelling before
-                // persisting a merge containing individual characters.
+                // An existing competing spelling is strong enough to learn
+                // immediately. Otherwise require repetition or a technical term.
                 if merged.count >= 3 && merged.allSatisfy(\.isHan),
                    db.matches(jointCode,previous:"").contains(where:{
                        $0.word.text != merged && $0.word.text.count == merged.count && $0.word.code == jointCode
@@ -146,17 +180,15 @@ final class Learning {
                     note(merged,jointCode,picked:true,term:Vocabulary.technical(merged))
                     continue
                 }
-                if hasSingle { continue }
-                if seen.count > 1200 { seen.removeAll(keepingCapacity:true) }
-                seen[merged,default:0] += 1
+                // Repeated split conversions can also form a two-character
+                // term, even if no competing homophone has been recorded yet.
+                if hasSingle && (!merged.allSatisfy(\.isHan) || Vocabulary.functionWords.contains(merged)) { continue }
                 let technical = Vocabulary.technical(merged) && merged.count <= 9
-                if technical || seen[merged,default:0] >= 2 {
+                if technical || repeated(merged) {
                     note(merged, jointCode, picked:false, term:true)
                 }
             }
         }
         recent = Array((recent + [Piece(text:text,code:code)]).suffix(2))
-        lastTime = now
-        remaining = text.count
     }
 }
