@@ -16,5 +16,20 @@ let refreshed = notifications.addObserver(forName:Location.changed,object:nil,qu
     ranker.options = lexicon.options()
     ZhiciInputController.active?.settingsChanged()
 }
+// Use a separate connection and spelling index so maintenance never occupies
+// the key-event loop. Only the fact that the dictionary changed is broadcast.
+if !ranker.options.privateMode && ranker.options.learning {
+    DispatchQueue.global(qos:.utility).async {
+        let storage = Lexicon()
+        let checker = SpellingAid(resources)
+        if checker.cleanPastInput(storage) > 0 {
+            DispatchQueue.main.async {
+                lexicon.invalidateLinks()
+                DistributedNotificationCenter.default().postNotificationName(Location.changed,
+                    object:nil,userInfo:nil,deliverImmediately:true)
+            }
+        }
+    }
+}
 withExtendedLifetime(server) { app.run() }
 ZCStop()

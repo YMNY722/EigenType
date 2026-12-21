@@ -7,6 +7,7 @@ struct Choice {
     let origin: Origin
     var index: Int? = nil
     var score: Double = 0
+    var correctedCode: String? = nil
     var label: String {
         switch origin {
         case .correction: return "纠错"
@@ -162,6 +163,7 @@ final class Ranker {
                 if w.picks > 0 && spelled { chosenMixes.insert(w.text) }
                 if w.picks > 0 && chineseInput && w.text.allSatisfy(\.isHan) {
                     preferenceKeys.insert(w.code)
+                    if code != w.code && hit.source == 2 { preferenceKeys.insert(code) }
                 }
                 let days = max(0,time - w.updated) / 86400
                 let frequency = min(18,log2(1+Double(w.uses))*4)
@@ -170,7 +172,10 @@ final class Ranker {
                 let pairBonus = useContext && familiar ? 33 + min(15,Double(hit.pairs)*5) : 0
                 let decay = exp(-days/45.0)
                 let isShort = hit.source == 0 && code.count < 4
-                var priority = (isShort ? 79.0 : 96.0) + decay * (14 + frequency + deliberate) + pairBonus
+                // Repeated words should beat the generic first candidate on
+                // initials. Retain the discount when the input is full pinyin.
+                let weakShortcut = isShort && (w.uses < 2 || spelled || !w.text.allSatisfy(\.isHan))
+                var priority = (weakShortcut ? 79.0 : 96.0) + decay * (14 + frequency + deliberate) + pairBonus
                 if w.text.allSatisfy(\.isHan) {
                     // A single default commit is weak evidence. A deliberate
                     // conversion should beat passive history for the same keys.
@@ -197,7 +202,7 @@ final class Ranker {
             }
             if raw == letters && (code.count >= 3 || (code.count >= 2 && !previous.isEmpty)) {
                 var seen = Set<String>()
-                for hit in db.matches(code,previous:previous,prefix:true) {
+                for hit in db.matches(code,previous:useContext ? previous : "",prefix:true) {
                     guard hit.pairs > 0 || code.count >= 4 || (code.count >= 3 && hit.word.kind != 0) else { continue }
                     guard seen.insert(hit.word.text).inserted else { continue }
                     let baseScore:Double = hit.pairs > 0 ? 116 : (hit.word.kind != 0 ? 98 : 92)
@@ -261,20 +266,15 @@ final class Ranker {
                     }
                 }
             }
-            for length in 3...min(20,letters.count-2) {
-                codes.insert(String(letters.prefix(length)))
-                codes.insert(String(letters.suffix(length)))
-            }
             let custom = options.privateMode ? [:] : db.inlineWords(for:codes)
             if aligned, let assembled = chinesePhrase(syllables,characters,custom:custom,context:context) {
                 pool.append(assembled)
                 sentence = assembled.text
             }
-            if (!spelled || exact.isEmpty), var mixed = mixedPhrase(letters,custom:custom) {
-                if raw != letters && mixed.text.contains(where:{ $0.isHan }) { mixed.score = 147 }
-                pool.append(mixed)
-            }
         }
+        let mixed = exact.isEmpty && (5...71).contains(raw.count) && raw.allSatisfy(\.isRoman)
+            ? mixedPhrase(raw, spelled:spelled, context:context) : nil
+        if let mixed { pool.append(mixed.choice) }
         if useContext && chineseInput && spelled, let sentence,
            let choice = spell.languageChoice(sentence,syllables:syllables,in:context,exact:exact,singles:base) {
             pool.append(choice)
@@ -294,7 +294,7 @@ final class Ranker {
                 if !han.isEmpty {
                     // Keep natural technical combinations such as GAN模型 when
                     // there is no dictionary word for the complete spelling.
-                    if chineseInput && exact.isEmpty && isTechnicalWord(han) { return item }
+                    if item.text == mixed?.choice.text || chineseInput && exact.isEmpty && isTechnicalWord(han) { return item }
                     if !chosenMixes.contains(item.text) { return nil }
                 }
                 var alternative = item
@@ -314,6 +314,22 @@ final class Ranker {
                 }
             }
         }
+        // Recent deliberate picks compete only for the actual keys used.
+        // A specific preceding word beats a general habit. Leave room for
+        // contextual evidence, system replacements and pinned entries.
+        if !options.privateMode && preferenceKeys.contains(code) {
+            let cue = useContext && !previous.isEmpty && context.left.hasSuffix(previous) ? previous : ""
+            let scoped = cue.isEmpty ? nil : db.selection(code,cue:cue)
+            // Initials are reused across apps even if the previous word changed.
+            let shortcut = useContext && !spelled && code.count <= 4
+            if let choice = scoped ?? db.selection(code,cue:shortcut ? nil : "") {
+                let freshness = exp(-max(0,time-choice.updated)/(7*86400))
+                let target = scoped != nil || context.isEmpty ? 179.5 : 160.0
+                for i in pool.indices where pool[i].text == choice.word && pool[i].origin == .learned {
+                    pool[i].score += max(0,target-pool[i].score) * freshness
+                }
+            }
+        }
         var seen = Set<String>()
         var result = pool.sorted { $0.score > $1.score }.filter { seen.insert($0.text).inserted }
         // Put a matching emoji on the first page without replacing the
@@ -328,8 +344,17 @@ final class Ranker {
             }
         }
         if result.isEmpty { result = [Choice(text:raw,origin:.literal)] }
+        // Rime may already have suggested the same repair as our spell checker.
+        for fix in repairs.prefix(3) {
+            if let i = result.firstIndex(where:{ $0.text == fix.word }),
+               result[i].origin == .correction || (i == 0 && result[i].origin == .base) {
+                result[i].correctedCode = Spelling.normalize(fix.correct)
+            }
+        }
         if let first=result.first {
-            if first.origin == .correction, let fix=repairs.first(where:{$0.word==first.text}) {
+            if let mixed, first.text == mixed.choice.text {
+                preedit = mixed.display
+            } else if first.origin == .correction, let fix=repairs.first(where:{$0.word==first.text}) {
                 preedit = fix.display
             } else if first.text.allSatisfy({$0.isRoman || $0.isNumber}) && first.text.lowercased() == code {
                 preedit = raw
@@ -396,28 +421,95 @@ final class Ranker {
         han.count >= 2 && (Vocabulary.technicalEndings.contains(han) || (options.professional && known.contains(han)))
     }
 
-    private func mixedPhrase(_ key: String,custom:[String:String]) -> Choice? {
-        let chars = Array(key)
-        guard chars.count >= 6 else { return nil }
-        for n in stride(from: min(20,chars.count - 2), through: 3, by: -1) {
-            let first = String(chars.prefix(n))
-            let last = String(chars.suffix(n))
-            for (abbreviation,startsWith) in [(first,true),(last,false)] {
-                let userTerm = custom[abbreviation].flatMap { word -> String? in
-                    word.first?.isRoman == true && word.contains(where: \.isUppercase) && !word.contains(where: \.isHan) ? word : nil
+    // Only the Chinese portions go through Rime. Returning a choice without a
+    // Rime index commits the entire input, including the literal middle span.
+    private func mixedPhrase(_ raw:String, spelled:Bool, context:Surroundings, remaining:Int = 3) -> (choice:Choice,display:String)? {
+        let code = raw.lowercased()
+        let bytes = Array(code.utf8), typed = Array(raw.utf8), n = bytes.count
+        if english[code]?.lowercased() == code || known.contains(raw) { return nil }
+        let (before,after) = spell.boundaries(bytes)
+        let full = before[n]
+        let upper = raw != code
+        let protectChinese = !upper && (spelled || full != nil)
+        // A lone vowel inside an English word (e.g. me e ting) is weak
+        // evidence for Chinese. Do not relax protection elsewhere in the line.
+        let weak = full?.contains(where:{ $0 == "e" || $0 == "o" }) == true
+        var spans = [(start:Int,end:Int,key:String)]()
+        for i in 0...(n-2) where before[i] != nil {
+            if i == 0 && remaining < 3 { continue }
+            if upper && !typed[..<i].elementsEqual(bytes[..<i]) { break }
+            for j in (i+2)...min(n,i+24) {
+                if i == 0 && j == n { continue }
+                if !upper && j-i < 3 { continue }
+                let key = String(decoding:bytes[i..<j],as:UTF8.self)
+                if after[j] == nil || (upper && !typed[j...].elementsEqual(bytes[j...])) {
+                    // A second English word needs its own Chinese boundary.
+                    guard remaining > 1, !protectChinese, n-j >= 5, before[j] == nil,
+                          english[key] != nil || domains[key] != nil else { continue }
                 }
-                let builtIn = options.professional ? domains[abbreviation]?.first(where:{
-                    $0.score > 100 && $0.text.first?.isRoman == true && $0.text.contains(where: \.isUppercase)
-                })?.text : nil
-                guard let technical = userTerm ?? builtIn else { continue }
-                let pinyin = startsWith ? String(chars.dropFirst(n)) : String(chars.dropLast(n))
-                if let han = ZCChoices(pinyin,0,1).first, han.allSatisfy(\.isHan), ZCConsumed(pinyin,0) == pinyin.count,
-                   Spelling(han).full == pinyin {
-                    let name = startsWith ? technical + han : han + technical
-                    return Choice(text:name,origin:userTerm == nil ? .domain:.learned,score:isTechnicalWord(han) ? 114:109)
-                }
+                if protectChinese && !weak && domains[key] == nil { continue }
+                spans.append((i,j,key))
             }
         }
-        return nil
+        guard !spans.isEmpty else { return nil }
+        let personal = options.privateMode ? [:] : db.inlineWords(for:Set(spans.map(\.key)))
+        typealias Match = (i:Int,j:Int,word:String,origin:Choice.Origin,quality:Int)
+        var best:Match?
+        var partial = [Match]()
+        for (i,j,key) in spans {
+            let user = personal[key].flatMap { $0.lowercased() == key ? $0 : nil }
+            let domain = options.professional ? domains[key]?.first(where:{ $0.text.lowercased() == key })?.text : nil
+            let general = options.english ? english[key] : nil
+            guard let word = user ?? domain ?? general, word.lowercased() == key else { continue }
+            let acronym = word.contains(where: \.isUppercase)
+            // Preserve normal Chinese readings, especially GAN in gan jue.
+            // A complete technical combination is checked again after decoding.
+            if protectChinese && !(domain != nil && acronym) {
+                guard weak, key.count >= 5, let split = spell.boundaries(Array(key.utf8)).before[key.count],
+                      split.contains(where:{ $0 == "e" || $0 == "o" }) else { continue }
+            }
+            let literal = String(decoding:typed[i..<j],as:UTF8.self)
+            let display = literal == key ? word : literal
+            let origin:Choice.Origin = user != nil ? .learned : (domain != nil ? .domain : .language)
+            var quality = min(j-i,12) + (user != nil ? 5 : 0) + (domain != nil ? 2 : 0)
+            // Avoid swallowing the onset of sh/ch/zh as a plural ending.
+            if j < n && bytes[j] == Character("h").asciiValue && "scz".utf8.contains(bytes[j-1]) { quality -= 3 }
+            if after[j] == nil || !typed[j...].elementsEqual(bytes[j...]) {
+                if j-i >= 4 || acronym { partial.append((i,j,display,origin,quality)) }
+            } else if quality > (best?.quality ?? Int.min) { best = (i,j,display,origin,quality) }
+        }
+        func convert(_ parts:[String], left:String, right:String) -> String? {
+            guard !parts.isEmpty else { return "" }
+            let key = parts.joined()
+            guard let han = ZCChoices(key,0,1).first, han.allSatisfy(\.isHan),
+                  ZCConsumed(key,0) == key.count, spell.fullySpelled(ZCPreedit(),han:han) else { return nil }
+            if options.contextual && !options.privateMode {
+                let local = Surroundings(left:left,right:right)
+                if let phrase = contextual.phrases[key] { return phrase }
+                if let hint = contextual.hint(key,in:local)?.0 { return hint }
+            }
+            return han
+        }
+        guard let best else {
+            for token in partial.sorted(by:{ $0.quality > $1.quality }).prefix(3) {
+                let tail = String(decoding:typed[token.j...],as:UTF8.self)
+                let next = Surroundings(left:token.word,right:context.right)
+                guard let rest = mixedPhrase(tail,spelled:false,context:next,remaining:remaining-1),
+                      let prefix = before[token.i],
+                      let left = convert(prefix,left:context.left,right:token.word) else { continue }
+                let literal = String(decoding:typed[token.i..<token.j],as:UTF8.self)
+                let display = (prefix + [literal,rest.display]).joined(separator:" ")
+                return (Choice(text:left+token.word+rest.choice.text,origin:token.origin,score:upper ? 148:132),display)
+            }
+            return nil
+        }
+        guard let prefix = before[best.i], let suffix = after[best.j] else { return nil }
+        guard let left = convert(prefix,left:context.left,right:best.word),
+              var right = convert(suffix,left:best.word,right:context.right) else { return nil }
+        if protectChinese && !weak && !isTechnicalWord(left+right) { return nil }
+        if left.hasSuffix("用") && suffix == ["xie"] { right = "写" }
+        let display = (prefix + [String(decoding:typed[best.i..<best.j],as:UTF8.self)] + suffix).joined(separator:" ")
+        let choice = Choice(text:left+best.word+right,origin:best.origin,score:upper ? 148 : 132)
+        return (choice,display)
     }
 }

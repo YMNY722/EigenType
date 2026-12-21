@@ -18,6 +18,8 @@ final class ZhiciInputController: IMKInputController {
     private var expanded = false
     private var navigated = false
     private var anchor = NSRect.zero
+    private var markedStart: Int?
+    private var commitEnd: Int?
     private var nearby = Surroundings()
     private var filter: Filter = .normal
     private var lastConversion: (text:String, keys:String, time:TimeInterval)?
@@ -122,7 +124,7 @@ final class ZhiciInputController: IMKInputController {
         drawPanel()
     }
     private func restoreConversion() -> Bool {
-        guard let last = lastConversion, ProcessInfo.processInfo.systemUptime-last.time < 5,
+        guard let last = lastConversion, ProcessInfo.processInfo.systemUptime-last.time < SentenceDraft.reconversionWindow,
               let target = client() else { return false }
         let selection = target.selectedRange()
         let count = last.text.utf16.count
@@ -150,7 +152,8 @@ final class ZhiciInputController: IMKInputController {
         // calls back into the host application for every arrow-key repeat.
         if mark || anchor == .zero {
             let range = target.markedRange()
-            let idx = (range.location == NSNotFound) ? 0 : range.location
+            markedStart = range.location == NSNotFound ? nil : range.location
+            let idx = markedStart ?? 0
             anchor = .zero
             _ = target.attributes(forCharacterIndex:idx,lineHeightRectangle:&anchor)
             if anchor == .zero || abs(anchor.minX) > 100000 {
@@ -211,6 +214,7 @@ final class ZhiciInputController: IMKInputController {
         let keys = parts.map(\.code).joined()
         let left = nearby.left
         let offered = initialSuggestion
+        commitEnd = markedStart.map { $0 + text.utf16.count }
         reset()
         write(text)
         if !literal && learning && !ranker.options.privateMode && keys != text {
@@ -235,19 +239,24 @@ final class ZhiciInputController: IMKInputController {
         let value = visible[i]
         let used = value.index.map { Int(ZCConsumed(raw.lowercased(),Int32($0))) } ?? raw.count
         let n = used > 0 ? used : raw.count
-        let piece = Piece(text:value.text,code:String(raw.prefix(n)))
+        let picked = explicit || page > 0 || i > 0
+        let piece = Piece(text:value.text,code:String(raw.prefix(n)),selected:picked,
+                          correctedCode:n == raw.count ? value.correctedCode : nil)
         let rest = String(raw.dropFirst(n).drop(while: { $0 == "'" }))
         if !rest.isEmpty {
             confirmed.append(piece); raw = rest; caret = rest.count
             refresh()
         } else {
-            finish(confirmed+[piece],explicit:explicit || page > 0 || i > 0,literal:value.origin == .literal,
+            finish(confirmed+[piece],explicit:picked,literal:value.origin == .literal,
                    learning:![.system,.emoji,.stroke,.radical].contains(value.origin))
         }
     }
     private func flush() {
         guard composing else { return }
-        if isLiteral { literal(); return }
+        if isLiteral {
+            let top = visible.first?.text ?? ""
+            if !top.contains(where: \.isHan) || !top.contains(where: \.isRoman) { literal(); return }
+        }
         while composing && !visible.isEmpty { choose(selected,explicit:false) }
         if composing { commitComposition(nil) }
     }
@@ -258,7 +267,22 @@ final class ZhiciInputController: IMKInputController {
         caret += 1; refresh()
     }
     private func backspace() -> Bool {
-        guard composing else { sentence.erase(); learner.erased(); return false }
+        guard composing else {
+            var count = 1
+            if learner.editableCount > 0, let end = commitEnd, let selection = client()?.selectedRange(),
+               selection.location != NSNotFound {
+                // A click elsewhere followed by Delete is unrelated to our commit.
+                guard NSMaxRange(selection) == end, selection.length <= learner.editableCount else {
+                    sentence.end(); learner.boundary(); commitEnd = nil
+                    return false
+                }
+                count = max(1,selection.length)
+                commitEnd = end - count
+            }
+            sentence.erase(count)
+            for _ in 0..<count { learner.erased() }
+            return false
+        }
         if let piece = confirmed.last, caret == 0 || raw.isEmpty {
             confirmed.removeLast()
             raw = piece.code+raw; caret = piece.code.count

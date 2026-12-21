@@ -169,10 +169,9 @@ final class SpellingAid {
         return best
     }
 
-    /// Keep each unchanged section on a valid syllable boundary. This permits
-    /// a wrong letter to have split a syllable in the original decoder output.
-    private func repairs(_ input:String) -> [String:Edit] {
-        let keys=Array(input.utf8), n=keys.count
+    // Valid Chinese on either side of an edit or a literal English word.
+    func boundaries(_ keys:[UInt8]) -> (before:[[String]?],after:[[String]?]) {
+        let n = keys.count
         var before = [[String]?](repeating:nil,count:n+1)
         var after = before
         before[0]=[]; after[n]=[]
@@ -190,6 +189,14 @@ final class SpellingAid {
                    later.count+1 < (after[i]?.count ?? Int.max) { after[i]=[word]+later }
             }
         }
+        return (before,after)
+    }
+
+    /// Keep each unchanged section on a valid syllable boundary. This permits
+    /// a wrong letter to have split a syllable in the original decoder output.
+    private func repairs(_ input:String) -> [String:Edit] {
+        let keys=Array(input.utf8), n=keys.count
+        let (before,after) = boundaries(keys)
         var edits = [String:Edit]()
         for i in 0..<n {
             guard let prefix=before[i] else { continue }
@@ -254,5 +261,22 @@ final class SpellingAid {
             best[entry.word]=SpellingFix(word:entry.word,display:change.display,correct:change.corrected,priority:priority)
         }
         return best.values.sorted { $0.priority == $1.priority ? $0.word<$1.word : $0.priority>$1.priority }
+    }
+}
+
+extension SpellingAid {
+    func cleanPastInput(_ lexicon:Lexicon) -> Int {
+        guard db != nil, !syllables.isEmpty else { return 0 }
+        return lexicon.reviewMemory(known:{ code,word in
+            !self.query("SELECT code,word,weight FROM sound WHERE code=? AND word=?",keys:[code,word]).isEmpty
+        },typo:{ alias,full in
+            // Only high-confidence keyboard edits. Preserve full syllables,
+            // initialisms, prefix completions and ordinary omitted endings.
+            guard (5...24).contains(alias.count), abs(alias.count-full.count)<=1,
+                  !full.hasPrefix(alias), !alias.hasPrefix(full),
+                  self.boundaries(Array(alias.utf8)).before[alias.count] == nil,
+                  let edit = self.repairs(alias)[full], edit.broken, edit.penalty <= 12 else { return false }
+            return true
+        })
     }
 }

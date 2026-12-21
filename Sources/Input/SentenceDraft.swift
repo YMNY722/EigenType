@@ -3,6 +3,7 @@ import Foundation
 /// Track only the composition committed by this client. Word-pair predictions
 /// are immediate. Linguistic analysis runs off the key-event and animation path.
 final class SentenceDraft {
+    static let reconversionWindow: TimeInterval = 5
     private static let analysis = DispatchQueue(label:"com.ymny722.zhici.phrases",qos:.userInitiated)
     private final class Session {
         let recurring = RecurringPhrases() // used only on the analysis queue
@@ -40,11 +41,14 @@ final class SentenceDraft {
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.analyze(final:false) }
         pending = work
-        DispatchQueue.main.asyncAfter(deadline:.now()+1.2,execute:work)
+        // A re-conversion can still retract this entire commit. Flush earlier
+        // on punctuation or focus loss, when re-conversion is no longer possible.
+        DispatchQueue.main.asyncAfter(deadline:.now()+Self.reconversionWindow,execute:work)
     }
     func erase(_ count:Int = 1) {
         guard !text.isEmpty else { return }
         text.removeLast(min(text.count,count))
+        clause.counted = clause.counted.filter { text.contains($0) }
         if text.isEmpty { clause.revision += 1; discard() } else { schedule() }
     }
     func end() {
