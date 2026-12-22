@@ -1,0 +1,236 @@
+# EigenType 日常用词。固定多音字读法，权重同时影响简拼和句内切分。
+---
+name: daily
+version: '1.0'
+sort: by_weight
+...
+# 随身设备与配件
+耳机盒	er ji he	8800
+耳机仓	er ji cang	3600
+耳机舱	er ji cang	360
+耳机壳	er ji ke	2000
+耳机包	er ji bao	900
+耳机套	er ji tao	1500
+耳机充电盒	er ji chong dian he	3000
+耳机充电仓	er ji chong dian cang	2300
+耳机收纳盒	er ji shou na he	1200
+无线耳机盒	wu xian er ji he	1600
+蓝牙耳机盒	lan ya er ji he	2300
+蓝牙耳机壳	lan ya er ji ke	800
+耳机保护套	er ji bao hu tao	800
+耳机保护壳	er ji bao hu ke	900
+耳机降噪	er ji jiang zao	700
+降噪耳机	jiang zao er ji	2400
+降噪模式	jiang zao mo shi	1100
+通透模式	tong tou mo shi	1300
+主动降噪	zhu dong jiang zao	1500
+入耳式耳机	ru er shi er ji	1300
+头戴式耳机	tou dai shi er ji	1300
+耳机没电了	er ji mei dian le	650
+充电盒	chong dian he	4200
+充电仓	chong dian cang	2800
+充电线	chong dian xian	7200
+充电头	chong dian tou	5200
+充电口	chong dian kou	3200
+充电底座	chong dian di zuo	1100
+充电插头	chong dian cha tou	1200
+快充线	kuai chong xian	1800
+快充头	kuai chong tou	1600
+无线充电器	wu xian chong dian qi	1300
+磁吸充电器	ci xi chong dian qi	1100
+磁吸充电宝	ci xi chong dian bao	1100
+共享充电宝	gong xiang chong dian bao	1500
+充电宝线	chong dian bao xian	480
+充电器线	chong dian qi xian	520
+转接线	zhuan jie xian	1300
+转换头	zhuan huan tou	1000
+拓展坞	tuo zhan wu	1200
+扩展坞	kuo zhan wu	2000
+手机壳	shou ji ke	6500
+手机膜	shou ji mo	4200
+钢化膜	gang hua mo	4000
+手机支架	shou ji zhi jia	3200
+手机贴膜	shou ji tie mo	1700
+手机挂绳	shou ji gua sheng	600
+平板支架	ping ban zhi jia	970
+保护壳	bao hu ke	2900
+磁吸壳	ci xi ke	620
+透明壳	tou ming ke	700
+保护膜	bao hu mo	2600
+电脑包	dian nao bao	18000
+内胆包	nei dan bao	1200
+电脑支架	dian nao zhi jia	1500
+笔记本支架	bi ji ben zhi jia	1500
+键盘膜	jian pan mo	1350
+键盘套	jian pan tao	950
+键盘壳	jian pan ke	600
+显示器支架	xian shi qi zhi jia	1250
+外接显示器	wai jie xian shi qi	1500
+无线鼠标	wu xian shu biao	1800
+机械键盘	ji xie jian pan	2600
+蓝牙键盘	lan ya jian pan	1200
+移动硬盘	yi dong ying pan	4200
+固态硬盘	gu tai ying pan	4200
+相机包	xiang ji bao	1400
+镜头盖	jing tou gai	1400
+手机没电了	shou ji mei dian le	1900
+没电了	mei dian le	4500
+充不进去	chong bu jin qu	950
+充不上电	chong bu shang dian	1100
+连不上网	lian bu shang wang	1600
+蓝牙连接	lan ya lian jie	1450
+蓝牙配对	lan ya pei dui	1200
+# 快递、外卖、出行
+取件码	qu jian ma	5600
+取货码	qu huo ma	3800
+取餐码	qu can ma	4600
+取餐号	qu can hao	1600
+取票码	qu piao ma	1300
+提货码	ti huo ma	1400
+核销码	he xiao ma	1200
+寄件码	ji jian ma	1600
+退货码	tui huo ma	1400
+自提码	zi ti ma	1800
+收货码	shou huo ma	1300
+签收码	qian shou ma	1100
+快递柜	kuai di gui	5500
+外卖柜	wai mai gui	4100
+取餐柜	qu can gui	1200
+自提柜	zi ti gui	1300
+外卖架	wai mai jia	1000
+快递站	kuai di zhan	2200
+快递点	kuai di dian	1800
+快递驿站	kuai di yi zhan	2000
+菜鸟驿站	cai niao yi zhan	3300
+快递单号	kuai di dan hao	3900
+取件点	qu jian dian	2100
+取餐点	qu can dian	1800
+取餐口	qu can kou	1700
+自提点	zi ti dian	2000
+寄快递	ji kuai di	3200
+取快递	qu kuai di	4000
+拿快递	na kuai di	3900
+拿外卖	na wai mai	3500
+取外卖	qu wai mai	2900
+点外卖	dian wai mai	4100
+外卖到了	wai mai dao le	1200
+快递到了	kuai di dao le	1300
+放门口	fang men kou	1700
+上门取件	shang men qu jian	3300
+退货退款	tui huo tui kuan	2200
+仅退款	jin tui kuan	1800
+收货地址	shou huo di zhi	6200
+退货地址	tui huo di zhi	2300
+退款申请	tui kuan shen qing	1600
+运费险	yun fei xian	2100
+支付码	zhi fu ma	2300
+付款码	fu kuan ma	4100
+收款码	shou kuan ma	4200
+乘车码	cheng che ma	3700
+停车码	ting che ma	1700
+挪车码	nuo che ma	980
+进站码	jin zhan ma	700
+门禁码	men jin ma	2100
+门禁卡	men jin ka	3500
+门禁系统	men jin xi tong	1400
+门牌号	men pai hao	3200
+单元门	dan yuan men	1800
+出站口	chu zhan kou	3300
+进站口	jin zhan kou	3000
+地铁口	di tie kou	4200
+地铁卡	di tie ka	1800
+公交码	gong jiao ma	1500
+上车点	shang che dian	1700
+下车点	xia che dian	1500
+网约车	wang yue che	3900
+打车软件	da che ruan jian	1400
+共享单车	gong xiang dan che	4500
+候车区	hou che qu	1300
+安检口	an jian kou	1600
+换乘站	huan cheng zhan	1200
+行李架	xing li jia	1700
+行李箱	xing li xiang	4000
+充电桩	chong dian zhuang	3900
+停车券	ting che quan	1400
+停车缴费	ting che jiao fei	1200
+# 家居、餐饮
+洗衣凝珠	xi yi ning zhu	1300
+洗衣袋	xi yi dai	1100
+洗脸巾	xi lian jin	2300
+湿厕纸	shi ce zhi	1200
+纸巾盒	zhi jin he	1700
+眼镜盒	yan jing he	2800
+收纳盒	shou na he	3500
+收纳袋	shou na dai	2400
+收纳箱	shou na xiang	2300
+保鲜盒	bao xian he	2400
+打包盒	da bao he	2800
+便当盒	bian dang he	1400
+垃圾袋	la ji dai	3500
+空气炸锅	kong qi zha guo	2800
+电动牙刷	dian dong ya shua	2800
+扫地机器人	sao di ji qi ren	2600
+保温杯	bao wen bei	3600
+生椰拿铁	sheng ye na tie	2100
+冰美式	bing mei shi	2600
+热美式	re mei shi	1300
+冰拿铁	bing na tie	1500
+燕麦拿铁	yan mai na tie	1200
+椰青美式	ye qing mei shi	600
+厚乳拿铁	hou ru na tie	870
+少冰少糖	shao bing shao tang	1000
+去冰少糖	qu bing shao tang	850
+三分糖	san fen tang	1400
+五分糖	wu fen tang	1400
+无糖奶茶	wu tang nai cha	1300
+气泡水	qi pao shui	2300
+无糖可乐	wu tang ke le	1700
+# 聊天、办公、校园
+会议号	hui yi hao	3200
+会议链接	hui yi lian jie	3600
+会议密码	hui yi mi ma	2100
+会议室号	hui yi shi hao	950
+入会密码	ru hui mi ma	1200
+腾讯会议	teng xun hui yi	4100
+共享屏幕	gong xiang ping mu	2800
+屏幕共享	ping mu gong xiang	2700
+屏幕录制	ping mu lu zhi	1900
+分屏模式	fen ping mo shi	720
+免打扰	mian da rao	2200
+勿扰模式	wu rao mo shi	2000
+免打扰模式	mian da rao mo shi	1800
+文件传输助手	wen jian chuan shu zhu shou	1900
+聊天记录	liao tian ji lu	5000
+群聊记录	qun liao ji lu	1200
+聊天截图	liao tian jie tu	1400
+发个链接	fa ge lian jie	1600
+发个截图	fa ge jie tu	1700
+截个图	jie ge tu	2100
+表情包	biao qing bao	5200
+网盘链接	wang pan lian jie	1400
+提取码	ti qu ma	2700
+邀请码	yao qing ma	2400
+登录码	deng lu ma	1600
+校园卡	xiao yuan ka	3200
+校园网	xiao yuan wang	3200
+学生卡	xue sheng ka	1500
+宿舍楼	su she lou	2000
+工位号	gong wei hao	900
+组会时间	zu hui shi jian	950
+组会汇报	zu hui hui bao	1300
+开题答辩	kai ti da bian	1500
+答辩时间	da bian shi jian	1100
+论文初稿	lun wen chu gao	1500
+论文终稿	lun wen zhong gao	1600
+# 口语的语气词与连接词。保留同音的短语候选。
+了吗	le ma	90000
+了没	le mei	36000
+耳机和	er ji he	90
+充电和	chong dian he	70
+眼镜和	yan jing he	70
+取件吗	qu jian ma	80
+取货吗	qu huo ma	80
+取餐吗	qu can ma	80
+取票吗	qu piao ma	70
+寄件吗	ji jian ma	70
+支付吗	zhi fu ma	80

@@ -10,7 +10,7 @@ if [[ ! -f .build/AppIcon.icns || ! -f .build/EigenTypeMark.pdf || Tools/icons.s
   swift Tools/icons.swift
   iconutil -c icns .build/AppIcon.iconset -o .build/AppIcon.icns
 fi
-if [[ ! -f .build/dictionary/build/zhici.table.bin ]] || [[ -n "$(find Assets/Rime Vendor/Data/cn_dicts -newer .build/dictionary/build/zhici.table.bin -print -quit)" ]]; then
+if [[ ! -f .build/dictionary/build/zhici.table.bin ]] || [[ -n "$(find Assets/Rime Vendor/Data/cn_dicts Tools/extra_words.py Tools/dictionary.sh -newer .build/dictionary/build/zhici.table.bin -print -quit)" ]]; then
   Tools/dictionary.sh
 fi
 cp Assets/Input/Info.plist "$app/"
@@ -27,7 +27,7 @@ if [[ ! -f .build/supplement.db || Tools/supplement.py -nt .build/supplement.db 
     python3 Tools/supplement.py
 fi
 if [[ ! -f .build/phonetics.db || ! -f .build/spellings.tsv || Tools/phonetics.py -nt .build/phonetics.db ]] ||
-   [[ -n "$(find Vendor/Data/cn_dicts -newer .build/phonetics.db -print -quit)" ]]; then
+   [[ -n "$(find Vendor/Data/cn_dicts Assets/Rime/daily.dict.yaml -newer .build/phonetics.db -print -quit)" ]]; then
   python3 Tools/phonetics.py
 fi
 cp .build/{supplement.db,phonetics.db,spellings.tsv} "$res/"

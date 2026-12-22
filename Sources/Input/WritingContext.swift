@@ -132,6 +132,27 @@ final class ContextScorer {
         func follows(_ words:[String]) -> Bool { words.contains { left.hasSuffix($0) } }
         func precedes(_ words:[String]) -> Bool { words.contains { right.hasPrefix($0) } }
         switch syllable {
+        // The same syllable can finish a noun or join two items. Leave
+        // the object intact in 「耳机盒没电了」 and 「出示付款码」.
+        case "he":
+            if follows(["耳机","眼镜","手表","手机","相机","充电"]),
+               precedes(["手机","平板","电脑","键盘","鼠标","音响","音箱","充电器","充电线","充电宝","数据线","手表","耳机","眼镜","相机","麦克风","显示器"]) {
+                return "和"
+            }
+        case "ma":
+            if right.isEmpty || precedes(["？","?"]) {
+                for verb in ["取件","取货","取餐","取票","寄件","付款","收款","支付","停车","乘车"] where left.hasSuffix(verb) {
+                    let prefix = left.dropLast(verb.count)
+                    if ["可以","能","需要","已经","先","现在","还没","你","你们","去","来","要"].contains(where:{ prefix.hasSuffix($0) }) {
+                        return "吗"
+                    }
+                }
+            }
+        case "na":
+            if follows(["盒在","包在","柜在","线在","卡在","耳机在","手机在","电脑在","钥匙在","快递在","外卖在","充电器在","充电宝在"]),
+               ["","里","儿","呢","里呢","呀","里呀"].contains(right) {
+                return "哪"
+            }
         case "dian":
             if left.hasSuffix("来") && precedes(["显示","提醒","记录","号码","铃声","拦截","转接","咨询","通知","者","接听","拒接"]) { return "电" }
             if follows(["客户来","用户来","热线来","收到来","接到来","陌生来"]) { return nil }

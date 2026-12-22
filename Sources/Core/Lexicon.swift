@@ -14,7 +14,7 @@ enum Location {
     static let center = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Applications/EigenType.app", isDirectory: true)
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.7.8"
+    static let build = "1.7.9"
 }
 
 extension Character {

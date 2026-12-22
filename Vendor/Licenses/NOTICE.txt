@@ -11,6 +11,7 @@ https://github.com/rime/librime/releases/tag/1.19.0
 iDvel and rime-ice contributors. See rime-ice.txt.
 https://github.com/iDvel/rime-ice
 Includes Chinese, English, mixed language, emoji and radical data.
+Tools/extra_words.py filters, annotates and reweights cn_dicts/tencent.dict.yaml (2026-12-12).
 Radical data credits include Open Dictionary, henrysting and Mirtle.
 https://github.com/mirtlecn/rime_radical_pinyin
 

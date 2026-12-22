@@ -6,7 +6,8 @@ from math import log1p
 
 root = Path('Vendor/Data/cn_dicts')
 def records(name):
-    for row in (root/(name+'.dict.yaml')).open():
+    directory = Path('Assets/Rime') if name == 'daily' else root
+    for row in (directory/(name+'.dict.yaml')).open():
         fields = row.rstrip().split('\t')
         if row.startswith('#') or len(fields)<3 or not fields[2].isdigit(): continue
         word, syllables = fields[0], fields[1].split()
@@ -50,16 +51,21 @@ DROP TABLE IF EXISTS context;
 CREATE TABLE sound(code TEXT, word TEXT, weight INTEGER, PRIMARY KEY(code,word)) WITHOUT ROWID;
 CREATE TABLE context(code TEXT, leftPart TEXT, rightPart TEXT, weight INTEGER, PRIMARY KEY(code,leftPart,rightPart)) WITHOUT ROWID;
 ''')
-sounds=[]
-for w,syllables,count in records('base'):
-    if 2<=len(w)<=10 and count>=100:
-        sounds.append((''.join(syllables),w,count))
+# A precise everyday reading should block unrelated spelling repairs. The
+# large, low-frequency supplement is for decoding, not for guessing typos.
+sounds = {}
+for source in ('base','daily'):
+    for w,syllables,count in records(source):
+        if 2 <= len(w) <= 10 and count >= 100:
+            key = (''.join(syllables), w)
+            sounds[key] = max(sounds.get(key, 0), count)
+sounds = [(k,w,n) for (k,w),n in sounds.items()]
 ambiguous=defaultdict(int)
 for code,word,_ in sounds:
     ambiguous[code]+=1
 db.executemany('insert or ignore into sound values(?,?,?)', sorted(sounds))
 def pairs():
-    for name in ('base','ext'):
+    for name in ('base','ext','daily'):
         for w,syllables,count in records(name):
             if not 3<=len(w)<=8:continue
             for i in range(1,len(w)):
@@ -73,7 +79,7 @@ db.executemany('insert or ignore into context values(?,?,?,?)',sorted(pairs()))
 # the discounted log lift above the shorter history, not raw corpus counts.
 # P(c|ab) / P(c|b) = count(abc) * count(b) / (count(ab) * count(bc)).
 counts = Counter()
-for source in ('base', 'ext'):
+for source in ('base', 'ext', 'daily'):
     for phrase, _, frequency in records(source):
         if len(phrase) < 2: continue
         # Dictionary frequencies vary by orders of magnitude across sources.
