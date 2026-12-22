@@ -14,7 +14,7 @@ enum Location {
     static let center = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Applications/EigenType.app", isDirectory: true)
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.7.6"
+    static let build = "1.7.8"
 }
 
 extension Character {
@@ -78,6 +78,7 @@ struct Options {
     var punctuation = true
     var english = true
     var shiftSwitch = false
+    var restoreOnDelete = true
     var replacements = true
     var emoji = true
 }
@@ -204,7 +205,8 @@ final class Lexicon {
                        correction: values["correction"] ?? true, contextual: values["contextual"] ?? true,
                        professional: values["professional"] ?? true, privateMode: values["privateMode"] ?? false,
                        punctuation: values["punctuation"] ?? true, english: values["english"] ?? true,
-                       shiftSwitch: values["shiftSwitch"] ?? false, replacements: values["replacements"] ?? true,
+                       shiftSwitch: values["shiftSwitch"] ?? false, restoreOnDelete: values["restoreOnDelete"] ?? true,
+                       replacements: values["replacements"] ?? true,
                        emoji: values["emoji"] ?? true)
     }
     func set(_ name: String, _ on: Bool) {
@@ -436,6 +438,23 @@ final class Lexicon {
             result = Selection(word:self.string(r,0),updated:sqlite3_column_double(r,1))
         }
         return result
+    }
+
+    // Match previously learned cues even after moving the caret or reopening
+    // a document. Compare locally, never store a host substring as a new cue.
+    func selection(_ code:String, matchingLeft left:String, previous:String) -> Selection? {
+        guard !left.isEmpty else { return nil }
+        var best:Selection?
+        sql("""
+            SELECT cue,word,updated FROM recent_choices WHERE code=? AND cue<>''
+            ORDER BY length(cue) DESC, updated DESC
+            """,[code]) { row in
+            let cue = self.string(row,0)
+            if best == nil && (cue.count > 1 || cue == previous) && left.hasSuffix(cue) {
+                best = Selection(word:self.string(row,1),updated:sqlite3_column_double(row,2))
+            }
+        }
+        return best
     }
 
     /// Updating counts when a word is actually committed avoids learning previews.

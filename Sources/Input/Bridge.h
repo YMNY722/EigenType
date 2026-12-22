@@ -6,5 +6,6 @@ NSInteger ZCConsumed(NSString *code, int index);
 NSString *ZCPreedit(void);
 void ZCReset(void);
 void ZCStop(void);
-NSArray<NSString *> *ZCNearby(id client);
+NSArray<NSString *> *ZCNearby(id client, NSRange selection);
+bool ZCMatchesText(id client, NSRange range, NSString *expected);
 NS_ASSUME_NONNULL_END

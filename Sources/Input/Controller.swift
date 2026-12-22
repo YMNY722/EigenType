@@ -10,6 +10,8 @@ final class ZhiciInputController: IMKInputController {
     private var raw = ""
     private var caret = 0
     private var confirmed = [Piece]()
+    // A conversion is one editing step, even when unconverted keys follow it.
+    private var undoSegmentFirst = false
     private var candidates = [Choice]()
     private var initialSuggestion = ""
     // Keep one expanded page ready so pressing Down does not rerun the decoder.
@@ -22,7 +24,9 @@ final class ZhiciInputController: IMKInputController {
     private var commitEnd: Int?
     private var nearby = Surroundings()
     private var filter: Filter = .normal
-    private var lastConversion: (text:String, keys:String, time:TimeInterval)?
+    private var lastConversion: (text:String, parts:[Piece], time:TimeInterval)?
+    private var precedingWord = ""
+    private var previous: String { confirmed.last?.text ?? precedingWord }
     private func readSystemShortcuts() {
         ranker.replacements = ranker.options.replacements && !ranker.options.privateMode ?
             NSSpellChecker.shared.userReplacementsDictionary : [:]
@@ -46,6 +50,8 @@ final class ZhiciInputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
         Self.active = self
+        lastConversion = nil
+        commitEnd = nil
         ranker.resetContext()
         ranker.options = lexicon.options()
         readSystemShortcuts()
@@ -73,6 +79,8 @@ final class ZhiciInputController: IMKInputController {
     private func reset() {
         raw = ""; caret = 0; page = 0; selected = 0; expanded = false; navigated = false
         filter = .normal
+        undoSegmentFirst = false
+        precedingWord = ""
         confirmed.removeAll(); candidates.removeAll(); initialSuggestion = ""
         nearby = Surroundings(); ranker.endComposition()
         CandidatePanel.shared.dismiss(self)
@@ -81,6 +89,7 @@ final class ZhiciInputController: IMKInputController {
     private func write(_ text:String) {
         guard let target = client() else { return }
         replacing = true
+        lastConversion = nil
         target.insertText(text, replacementRange:noRange)
         replacing = false
     }
@@ -95,24 +104,38 @@ final class ZhiciInputController: IMKInputController {
         reset(); write(text)
         learner.boundary()
     }
-    private func readContext() {
+    // Read only once per composition, excluding either the selection or the
+    // previous conversion being reopened. Never learn text fetched from a client.
+    private func readContext(replacing range:NSRange? = nil) {
         nearby = Surroundings()
-        guard ranker.options.contextual, !ranker.options.privateMode else { return }
-        let bounds = client().map { ZCNearby($0) } ?? ["",""]
-        let before = bounds[0].components(separatedBy:Surroundings.breaks).last ?? ""
-        let after = bounds[1].components(separatedBy:Surroundings.breaks).first ?? ""
-        nearby.left = bounds[0].isEmpty ? sentence.recentText : String(before.suffix(40))
-        nearby.right = String(after.prefix(16))
+        precedingWord = ""
+        guard ranker.options.contextual, !ranker.options.privateMode, let target = client() else { return }
+        let selection = range ?? target.selectedRange()
+        let bounds = ZCNearby(target,selection)
+        if range == nil, selection.location != NSNotFound {
+            let moved = commitEnd.map { selection.location != $0 } ?? false
+            let stale = !bounds[0].isEmpty && !bounds[0].hasSuffix(learner.previous)
+            if selection.length > 0 || moved || stale {
+                sentence.end()
+                learner.boundary()
+            }
+        }
+        // An empty field and a client that does not expose text are different.
+        let fallback = selection.location != 0 && bounds[0].isEmpty
+        let left = fallback ? sentence.recentText : bounds[0]
+        nearby = Surroundings.around(left:left,right:bounds[1])
+        let word = learner.previous
+        if nearby.left.hasSuffix(word) || (fallback && left.isEmpty) { precedingWord = word }
     }
     private func refresh(replacement:NSRange? = nil) {
         guard !raw.isEmpty else { cancel(); return }
         filter = .normal; page = 0; selected = 0; requested = Self.initialLimit; expanded = false; navigated = false
         ranker.surrounding = nearby.adding(prefix)
-        candidates = ranker.lookup(raw,previous:confirmed.last?.text ?? learner.previous,limit:requested,filter:filter)
+        candidates = ranker.lookup(raw,previous:previous,limit:requested,filter:filter)
         drawPanel(mark:true,replacement:replacement)
     }
     private func applyFilter(_ kind:Filter) {
-        let choices = ranker.lookup(raw,previous:learner.previous,limit:32,filter:kind)
+        let choices = ranker.lookup(raw,previous:previous,limit:32,filter:kind)
         if choices.isEmpty {
             if case .tone(let n) = kind, n < 4 { applyFilter(.tone(n+1)); return }
             refresh()
@@ -123,18 +146,27 @@ final class ZhiciInputController: IMKInputController {
         candidates = choices
         drawPanel()
     }
-    private func restoreConversion() -> Bool {
-        guard let last = lastConversion, ProcessInfo.processInfo.systemUptime-last.time < SentenceDraft.reconversionWindow,
+    private func restoreConversion(all:Bool) -> Bool {
+        guard let last = lastConversion, let final = last.parts.last,
+              all || final.text.contains(where: \.isHan),
+              ProcessInfo.processInfo.systemUptime-last.time < SentenceDraft.reconversionWindow,
               let target = client() else { return false }
         let selection = target.selectedRange()
         let count = last.text.utf16.count
-        guard selection.location != NSNotFound, selection.length == 0, selection.location >= count else { return false }
+        guard selection.location != NSNotFound, selection.length == 0, selection.location >= count,
+              commitEnd == nil || commitEnd == selection.location else { return false }
         let range = NSRange(location:selection.location-count,length:count)
-        guard target.attributedSubstring(from:range)?.string == last.text else { return false }
+        guard ZCMatchesText(target,range,last.text) else { return false }
         lastConversion = nil
+        // Plain Delete undoes the last selection. Shift-Delete reopens all parts.
+        confirmed = all ? [] : Array(last.parts.dropLast())
+        raw = all ? last.parts.map(\.code).joined() : final.code
+        caret = raw.count
+        undoSegmentFirst = !confirmed.isEmpty
         sentence.erase(last.text.count)
         for _ in last.text { learner.erased() }
-        raw = last.keys; caret = raw.count
+        readContext(replacing:range)
+        commitEnd = nil
         refresh(replacement:range)
         return true
     }
@@ -166,7 +198,7 @@ final class ZhiciInputController: IMKInputController {
     private func loadThrough(_ end:Int) {
         guard ranker.more, end > candidates.count else { return }
         requested = max(requested + 25, end + 5)
-        candidates = ranker.lookup(raw,previous:confirmed.last?.text ?? learner.previous,limit:requested,filter:filter)
+        candidates = ranker.lookup(raw,previous:previous,limit:requested,filter:filter)
     }
     func toggleGrid() {
         guard composing else { return }
@@ -218,7 +250,7 @@ final class ZhiciInputController: IMKInputController {
         reset()
         write(text)
         if !literal && learning && !ranker.options.privateMode && keys != text {
-            lastConversion = (text,keys,ProcessInfo.processInfo.systemUptime)
+            lastConversion = (text,parts,ProcessInfo.processInfo.systemUptime)
         }
         if learning {
             let knownEnglish = ranker.english[text.lowercased()]?.lowercased() == text.lowercased()
@@ -240,11 +272,12 @@ final class ZhiciInputController: IMKInputController {
         let used = value.index.map { Int(ZCConsumed(raw.lowercased(),Int32($0))) } ?? raw.count
         let n = used > 0 ? used : raw.count
         let picked = explicit || page > 0 || i > 0
-        let piece = Piece(text:value.text,code:String(raw.prefix(n)),selected:picked,
-                          correctedCode:n == raw.count ? value.correctedCode : nil)
         let rest = String(raw.dropFirst(n).drop(while: { $0 == "'" }))
+        let piece = Piece(text:value.text,code:String(raw.dropLast(rest.count)),selected:picked,
+                          correctedCode:rest.isEmpty ? value.correctedCode : nil)
         if !rest.isEmpty {
             confirmed.append(piece); raw = rest; caret = rest.count
+            undoSegmentFirst = true
             refresh()
         } else {
             finish(confirmed+[piece],explicit:picked,literal:value.origin == .literal,
@@ -261,8 +294,9 @@ final class ZhiciInputController: IMKInputController {
         if composing { commitComposition(nil) }
     }
     private func insert(_ c:Character) {
-        if raw.count >= 96 { flush() }
+        if raw.count >= 96 { flush(); lastConversion = nil }
         if !composing { readContext() }
+        undoSegmentFirst = false
         raw.insert(c,at:raw.index(raw.startIndex,offsetBy:caret))
         caret += 1; refresh()
     }
@@ -283,19 +317,24 @@ final class ZhiciInputController: IMKInputController {
             for _ in 0..<count { learner.erased() }
             return false
         }
-        if let piece = confirmed.last, caret == 0 || raw.isEmpty {
-            confirmed.removeLast()
-            raw = piece.code+raw; caret = piece.code.count
+        if undoSegmentFirst || caret == 0 || raw.isEmpty, let piece = confirmed.popLast() {
+            raw = piece.code + raw
+            caret = undoSegmentFirst ? raw.count : piece.code.count
+            undoSegmentFirst = !confirmed.isEmpty
+            if confirmed.isEmpty { initialSuggestion = "" }
         } else if caret > 0 {
             caret -= 1
             raw.remove(at:raw.index(raw.startIndex,offsetBy:caret))
-            if raw.isEmpty, let piece = confirmed.popLast() { raw = piece.code; caret = raw.count }
+            if raw.isEmpty, let piece = confirmed.popLast() {
+                raw = piece.code; caret = raw.count; undoSegmentFirst = !confirmed.isEmpty
+            }
         }
         refresh()
         return true
     }
     func settingsChanged() {
         nearby = Surroundings()
+        precedingWord = ""
         sentence.reset(); ranker.resetContext()
         lastConversion = nil; readSystemShortcuts()
         learner.forgetTransient()
@@ -326,9 +365,12 @@ final class ZhiciInputController: IMKInputController {
         shiftPressed = false
         guard event.type == .keyDown else { return false }
         let modifiers = flags.intersection([.command,.option,.control,.shift])
-        if !composing && !Self.romanMode && key == 51 && modifiers == [.shift] && restoreConversion() { return true }
+        if key == 51, !composing, !Self.romanMode, !flags.contains(.capsLock), !event.isARepeat,
+           modifiers == [.shift] || (modifiers.isEmpty && ranker.options.restoreOnDelete),
+           restoreConversion(all:modifiers == [.shift]) { return true }
         lastConversion = nil
         if composing && (key == 123 || key == 124) && modifiers == [.option] {
+            undoSegmentFirst = false
             caret = min(raw.count,max(0,caret + (key == 123 ? -1 : 1)))
             drawPanel(mark:true)
             return true
@@ -379,10 +421,10 @@ final class ZhiciInputController: IMKInputController {
             case 123,124:
                 navigate(key == 123 ? -1 : 1)
                 return true
-            case 115: caret = 0; drawPanel(mark:true); return true
-            case 119: caret = raw.count; drawPanel(mark:true); return true
+            case 115: undoSegmentFirst = false; caret = 0; drawPanel(mark:true); return true
+            case 119: undoSegmentFirst = false; caret = raw.count; drawPanel(mark:true); return true
             case 117:
-                if caret < raw.count { raw.remove(at:raw.index(raw.startIndex,offsetBy:caret)); refresh() }
+                if caret < raw.count { undoSegmentFirst = false; raw.remove(at:raw.index(raw.startIndex,offsetBy:caret)); refresh() }
                 return true
             case 125:
                 if expanded { navigate(columns) } else { toggleGrid() }

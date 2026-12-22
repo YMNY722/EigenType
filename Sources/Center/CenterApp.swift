@@ -193,6 +193,9 @@ struct GeneralView: View {
                 }
                 Text("键盘").font(.headline).padding(.top,1)
                 Card {
+                    SettingRow("退格恢复拼音","中文上屏后 5 秒内按删除键重新选词。仅在能核对原文的应用中生效。",center.bind("restoreOnDelete",\.restoreOnDelete))
+                        .disabled(center.options.privateMode)
+                    Divider()
                     SettingRow("轻按 Shift 切换中英文","默认遵循系统切换方式。开启后，在 EigenType 中可轻按 Shift 切换。",center.bind("shiftSwitch",\.shiftSwitch))
                     Divider()
                     SettingRow("中文标点","",center.bind("punctuation",\.punctuation))

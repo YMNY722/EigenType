@@ -77,21 +77,34 @@ void ZCStop(void) {
     rime = NULL;
 }
 
-// A single short, read-only window around the insertion point. Some hosts
-// expose only the marked range. Let those use the local composition history.
-NSArray<NSString *> *ZCNearby(id client) {
-    id<IMKTextInput> input = client;
-    NSString *left = @"", *right = @"";
+// IMK clients vary in the ranges they can expose. A failed read on one
+// side must not discard useful text on the other side.
+static NSString *readSlice(id<IMKTextInput> input, NSRange range) {
+    if (!range.length) return @"";
     @try {
-        NSRange selection = [input selectedRange];
-        if (selection.location == NSNotFound) return @[left, right];
-        NSUInteger n = MIN(selection.location, 40);
-        if (n) left = [input attributedSubstringFromRange:NSMakeRange(selection.location - n, n)].string ?: @"";
-        NSInteger end = [input length];
-        NSUInteger pos = NSMaxRange(selection);
-        if (end > 0 && (NSUInteger)end > pos) {
-            right = [input attributedSubstringFromRange:NSMakeRange(pos, MIN(16, end - pos))].string ?: @"";
-        }
-    } @catch (NSException *unavailable) { }
-    return @[left, right];
+        NSString *text = [input attributedSubstringFromRange:range].string;
+        return text.length <= range.length ? text : nil;
+    } @catch (NSException *unavailable) { return nil; }
+}
+
+bool ZCMatchesText(id client, NSRange range, NSString *expected) {
+    return [readSlice(client,range) isEqualToString:expected];
+}
+
+NSArray<NSString *> *ZCNearby(id client, NSRange selection) {
+    if (selection.location == NSNotFound || selection.length == NSNotFound) return @[@"",@""];
+    id<IMKTextInput> input = client;
+    NSUInteger start = selection.location, end = NSMaxRange(selection);
+    NSUInteger n = MIN(start, 40);
+    NSString *left = readSlice(input, NSMakeRange(start-n,n));
+    if (!left.length && n > 8) left = readSlice(input, NSMakeRange(start-8,8));
+
+    NSInteger length = NSNotFound;
+    @try { length = [input length]; } @catch (NSException *unavailable) {}
+    BOOL known = length != NSNotFound && length >= 0 && (NSUInteger)length >= end;
+    NSUInteger count = known ? MIN(16, (NSUInteger)length-end) : 16;
+    NSString *right = readSlice(input, NSMakeRange(end,count));
+    if (!right.length && count > 2) right = readSlice(input, NSMakeRange(end,2));
+    if (!right.length && count > 1) right = readSlice(input, NSMakeRange(end,1));
+    return @[left ?: @"", right ?: @""];
 }

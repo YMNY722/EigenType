@@ -5,6 +5,12 @@ struct Surroundings {
     var left = ""
     var right = ""
     static let breaks = CharacterSet(charactersIn:"\n\r。！？!?；;")
+    static func around(left:String,right:String) -> Surroundings {
+        let before = left.components(separatedBy:breaks).last ?? ""
+        let after = right.components(separatedBy:breaks).first ?? ""
+        return Surroundings(left:before.trimmingCharacters(in:.whitespaces),
+                            right:after.trimmingCharacters(in:.whitespaces))
+    }
     var isEmpty:Bool { left.isEmpty && right.isEmpty }
     func near(_ word:String, both:Bool = true) -> Int? {
         guard !word.isEmpty else { return nil }
@@ -77,7 +83,9 @@ final class ContextScorer {
         for cue in cues {
             let directed=cue.context.count==1
             guard let d=context.near(cue.context,both:!directed), d<=(directed ? 0:18) else { continue }
-            let score = 154.0 - min(28,Double(d)*2.4) + (directed ? -4:0)
+            // A nearby topic outweighs an unrelated global pick. Distant
+            // topics remain useful as suggestions, not overrides.
+            let score = d <= 8 ? 170.0 - Double(d) - (directed ? 5:0) : 144.0 - Double(d)
             if score > best?.1 ?? 0 { best=(cue.word,score) }
         }
         return best
@@ -155,7 +163,7 @@ final class ContextScorer {
     }
 
     func ranked(code:String, in context:Surroundings, readings:[Reading],
-                dictionary:SpellingAid, db:Lexicon) -> [Choice] {
+                dictionary:SpellingAid, db:Lexicon, useLinks:Bool) -> [Choice] {
         guard !context.isEmpty, code.count>=2 else { return [] }
         var out=[Choice]()
         if let (word,score)=hint(code,in:context) {
@@ -163,10 +171,21 @@ final class ContextScorer {
         }
         for (previous,next,count) in db.neighbors(for:code) {
             guard let d=context.near(previous,both:false), d==0 || previous.count>=2 && d<=9 else { continue }
-            let priority = (d==0 ? 161.0:131.0)+min(18,Double(count)*4)-Double(d)
+            let priority = d == 0 ? 172.0 + min(6,Double(count)) : 131 + min(18,Double(count)*4)-Double(d)
             out.append(Choice(text:next,origin:.learned,score:priority))
         }
+        if useLinks, let n = readings.first?.word.count,
+           let paired = db.phraseLinks().preferred(code,length:n,left:context.left,right:context.right) {
+            out.append(Choice(text:paired,origin:.learned,score:177))
+        }
         guard readings.count >= 2 else { return out }
+        // Reuse a local spelling in a paragraph without teaching the lexicon
+        // anything about text the user merely opened or pasted.
+        for item in readings where item.word.count >= 2 {
+            if let distance = context.near(item.word), distance > 1 && distance <= 18 {
+                out.append(Choice(text:item.word,origin:.context,score:163.0 - Double(distance)*0.12))
+            }
+        }
         for phrase in dictionary.after(context.left,code:code) {
             let strong=phrase.weight>=1500 && phrase.code.count>=2
             let score = strong ? 164.0:(phrase.code.count>=2 ? 144:119)

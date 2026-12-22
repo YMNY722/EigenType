@@ -99,6 +99,26 @@ final class SpellingAid {
         return query("SELECT leftPart,rightPart,weight FROM context WHERE code=? AND leftPart IN (\(marks(suffixes.count)))",keys:[code]+suffixes)
     }
 
+    private func boundaryGrams(_ a:String, _ b:String) -> [String] {
+        guard let last = a.last, let first = b.first, last.isHan, first.isHan else { return [] }
+        var result = [String(last)+String(first)]
+        if a.count >= 2 { result.append(String(a.suffix(2))+String(first)) }
+        if b.count >= 2 { result.append(String(last)+String(b.prefix(2))) }
+        return result
+    }
+
+    // Compare only the joins changed by the substitution. A word's own
+    // frequency says nothing about whether it fits its neighbors.
+    func breaksPhrase(_ original:String, replacingWith word:String, left:String, right:String) -> Bool {
+        let old = boundaryGrams(left,original) + boundaryGrams(original,right)
+        let new = boundaryGrams(left,word) + boundaryGrams(word,right)
+        let keys = Array(Set(old + new))
+        let rows = query("SELECT gram,'',gain FROM grams WHERE gram IN (\(marks(keys.count)))",keys:keys)
+        let gains = Dictionary(uniqueKeysWithValues:rows.map { ($0.code,$0.weight) })
+        let lost = old.reduce(0) { $0 + (gains[$1] ?? 0) } - new.reduce(0) { $0 + (gains[$1] ?? 0) }
+        return lost >= 100
+    }
+
     // Estimate the gain over a shorter history at each word boundary.
     // Keep the decoder's internal word frequencies as the prior. Only the
     // two- and three-character windows crossing the boundary add evidence.
@@ -121,20 +141,13 @@ final class SpellingAid {
             let windows:[[String]]
         }
         var spans = [Span](), keys = Set<String>()
-        func join(_ a:String, _ b:String) -> [String] {
-            guard let last = a.last, let first = b.first, last.isHan, first.isHan else { return [] }
-            var result = [String(last)+String(first)]
-            if a.count >= 2 { result.append(String(a.suffix(2))+String(first)) }
-            if b.count >= 2 { result.append(String(last)+String(b.prefix(2))) }
-            return result
-        }
         func add(_ range:Range<Int>, _ options:[String]) {
             let original = String(chars[range])
             let words = [original] + options.filter { $0.count == range.count && $0 != original }.prefix(6)
             guard words.count > 1 else { return }
             let before = String((left + String(chars[..<range.lowerBound])).suffix(2))
             let after = String((String(chars[range.upperBound...]) + right).prefix(2))
-            let windows = words.map { join(before,$0) + join($0,after) }
+            let windows = words.map { boundaryGrams(before,$0) + boundaryGrams($0,after) }
             for grams in windows { keys.formUnion(grams) }
             spans.append(Span(range:range,words:words,windows:windows))
         }
@@ -161,7 +174,13 @@ final class SpellingAid {
                     (n <= 2 && margin >= 2.6) else { continue }
             var output = chars
             output.replaceSubrange(span.range,with:span.words[winner])
-            let score = 109 + min(18,margin*5)
+            // A distinctive three-character join with existing text is
+            // stronger evidence than a recent pick from a different sentence.
+            var joins = [String]()
+            if span.range.lowerBound == 0 { joins += boundaryGrams(left,span.words[winner]) }
+            if span.range.upperBound == n { joins += boundaryGrams(span.words[winner],right) }
+            let strongJoin = margin >= 1.5 && joins.contains { $0.count == 3 && (gains[$0] ?? 0) >= 1 }
+            let score = strongJoin ? 161 + min(8,margin*2) : 109 + min(18,margin*5)
             if score > best?.score ?? 0 {
                 best = Choice(text:String(output),origin:.context,score:score)
             }

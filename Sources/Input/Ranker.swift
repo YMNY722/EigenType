@@ -227,7 +227,7 @@ final class Ranker {
         }
         var repairs = [SpellingFix]()
         if chineseInput && !context.isEmpty {
-            pool += contextual.ranked(code:code,in:context,readings:exact,dictionary:spell,db:db)
+            pool += contextual.ranked(code:code,in:context,readings:exact,dictionary:spell,db:db,useLinks:options.sentences)
         }
         if useContext && chineseInput, let phrase = contextual.phrases[code] {
             pool.append(Choice(text:phrase,origin:.context,score:128))
@@ -266,7 +266,10 @@ final class Ranker {
                     }
                 }
             }
-            let custom = options.privateMode ? [:] : db.inlineWords(for:codes)
+            // Prefer a complete dictionary reading to guesses assembled from
+            // shorter personal words. Full personal matches still compete above.
+            let complete = exact.contains { $0.word == base.first }
+            let custom = options.privateMode || complete ? [:] : db.inlineWords(for:codes)
             if aligned, let assembled = chinesePhrase(syllables,characters,custom:custom,context:context) {
                 pool.append(assembled)
                 sentence = assembled.text
@@ -304,12 +307,16 @@ final class Ranker {
         }
         // Resolve a learned full spelling even when the user entered initials.
         // Only consult pairs for personal words that are actually in the pool.
+        let strongContext = !context.isEmpty && pool.contains { $0.origin == .context && $0.score > 160 }
         for key in preferenceKeys {
             let bias = db.preferenceScores(key,left:context.left,now:time)
             if !bias.isEmpty {
                 for i in pool.indices where pool[i].origin != .pinned && pool[i].origin != .system {
                     if let adjustment = bias[pool[i].text] {
-                        pool[i].score = min(179,pool[i].score + adjustment)
+                        // Do not let a general preference cancel a clear cue
+                        // or inflate a weak homophone above a contextual match.
+                        if strongContext && pool[i].score > 160 { continue }
+                        pool[i].score = min(strongContext ? 160 : 179,pool[i].score + adjustment)
                     }
                 }
             }
@@ -318,14 +325,13 @@ final class Ranker {
         // A specific preceding word beats a general habit. Leave room for
         // contextual evidence, system replacements and pinned entries.
         if !options.privateMode && preferenceKeys.contains(code) {
-            let cue = useContext && !previous.isEmpty && context.left.hasSuffix(previous) ? previous : ""
-            let scoped = cue.isEmpty ? nil : db.selection(code,cue:cue)
+            let scoped = db.selection(code,matchingLeft:context.left,previous:previous)
             // Initials are reused across apps even if the previous word changed.
             let shortcut = useContext && !spelled && code.count <= 4
             if let choice = scoped ?? db.selection(code,cue:shortcut ? nil : "") {
                 let freshness = exp(-max(0,time-choice.updated)/(7*86400))
                 let target = scoped != nil || context.isEmpty ? 179.5 : 160.0
-                for i in pool.indices where pool[i].text == choice.word && pool[i].origin == .learned {
+                for i in pool.indices where pool[i].text == choice.word && (pool[i].origin == .learned || pool[i].origin == .expression) {
                     pool[i].score += max(0,target-pool[i].score) * freshness
                 }
             }
@@ -389,6 +395,7 @@ final class Ranker {
         var output = characters
         var i = 0
         var personal = false
+        var contextScore:Double = 0
         while i+1 < characters.count {
             var advance = 1
             let before = String((context.left + String(output.prefix(i))).suffix(24))
@@ -399,10 +406,21 @@ final class Ranker {
                 if options.contextual && !options.privateMode {
                     let nearby = Surroundings(left:before,right:String(output.dropFirst(i+n).prefix(10))+context.right)
                     if let phrase = contextual.phrases[code] { next=phrase }
-                    else if let (known,_) = contextual.hint(code,in:nearby) { next = known }
+                    else if let (known,score) = contextual.hint(code,in:nearby), known.count == n {
+                        next = known
+                        if !context.isEmpty && contextual.hint(code,in:context)?.0 == known {
+                            contextScore = max(contextScore,score)
+                        }
+                    }
                 }
                 if next == nil, let user = custom[code], user.count == n, user.allSatisfy(\.isHan) {
-                    next = user; personal = true
+                    let original = String(characters[i..<(i+n)])
+                    let after = String(characters.dropFirst(i+n).prefix(2))
+                    if user == original || !spell.breaksPhrase(original,replacingWith:user,
+                                                               left:String(output.prefix(i).suffix(2)),right:after) {
+                        next = user
+                        if user != original { personal = true }
+                    }
                 }
                 if next == nil && options.professional && n >= 3 {
                     next = domains[code]?.first(where:{ $0.score >= 100 && $0.text.count == n && $0.text.allSatisfy(\.isHan) })?.text
@@ -414,6 +432,7 @@ final class Ranker {
             i += advance
         }
         guard output != characters else { return nil }
+        if contextScore > 0 { return Choice(text:String(output),origin:.context,score:contextScore) }
         return Choice(text:String(output),origin:personal ? .learned:.domain,score:108)
     }
 
