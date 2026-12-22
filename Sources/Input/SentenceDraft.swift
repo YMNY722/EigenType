@@ -4,7 +4,7 @@ import Foundation
 /// are immediate. Linguistic analysis runs off the key-event and animation path.
 final class SentenceDraft {
     static let reconversionWindow: TimeInterval = 5
-    private static let analysis = DispatchQueue(label:"com.ymny722.zhici.phrases",qos:.userInitiated)
+    private static let analysis = DispatchQueue(label:"com.ymny722.eigentype.phrases",qos:.userInitiated)
     private final class Session {
         let recurring = RecurringPhrases() // used only on the analysis queue
         var enabled = true                 // used only by the main thread

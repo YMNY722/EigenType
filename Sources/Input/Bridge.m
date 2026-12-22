@@ -10,7 +10,7 @@ static NSString *current;
 bool ZCStart(NSString *resources, NSString *state) {
     rime = rime_get_api();
     RIME_STRUCT(RimeTraits, traits);
-    traits.app_name = "rime.zhici";
+    traits.app_name = "rime.eigentype";
     traits.distribution_name = "EigenType";
     traits.distribution_code_name = "EigenType";
     traits.distribution_version = "1.0";
@@ -24,7 +24,7 @@ bool ZCStart(NSString *resources, NSString *state) {
     char idBuffer[80] = {0};
     if (!session) return false;
     rime->get_current_schema(session, idBuffer, sizeof(idBuffer));
-    return !strcmp(idBuffer, "zhici") || rime->select_schema(session, "zhici");
+    return !strcmp(idBuffer, "eigentype") || rime->select_schema(session, "eigentype");
 }
 void ZCReset(void) {
     if (session) rime->clear_composition(session);

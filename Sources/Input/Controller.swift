@@ -1,9 +1,9 @@
 import Cocoa
 import InputMethodKit
 
-@objc(ZhiciInputController)
-final class ZhiciInputController: IMKInputController {
-    static weak var active: ZhiciInputController?
+@objc(EigenTypeInputController)
+final class EigenTypeInputController: IMKInputController {
+    static weak var active: EigenTypeInputController?
     private static var romanMode = false
     private lazy var learner = Learning(lexicon)
     private lazy var sentence = SentenceDraft(lexicon)

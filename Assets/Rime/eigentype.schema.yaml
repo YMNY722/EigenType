@@ -1,5 +1,5 @@
 schema:
-  schema_id: zhici
+  schema_id: eigentype
   name: EigenType
   version: '1.1'
 engine:
@@ -25,7 +25,7 @@ speller:
     - derive/ao$/oa/
     - derive/([iu])a(o|ng?)$/a$1$2/
 translator:
-  dictionary: zhici
+  dictionary: eigentype
   enable_sentence: true
   enable_completion: true
   enable_user_dict: false

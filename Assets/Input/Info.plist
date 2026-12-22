@@ -18,7 +18,7 @@
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>InputMethodConnectionName</key><string>ZhiciPinyin_Public_Connection</string>
-  <key>InputMethodServerControllerClass</key><string>ZhiciInputController</string>
+  <key>InputMethodServerControllerClass</key><string>EigenTypeInputController</string>
   <key>TISIntendedLanguage</key><string>zh-Hans</string>
   <key>TICapsLockLanguageSwitchCapable</key><true/>
   <key>tsInputMethodCharacterRepertoireKey</key><array><string>Hans</string><string>Latn</string></array>

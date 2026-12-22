@@ -1,4 +1,6 @@
 .DS_Store
+
+# EigenType build products and local dependencies
 .build/
 Release/
 Vendor/lib/
@@ -6,6 +8,7 @@ Vendor/bin/
 Vendor/include/
 *.app/
 *.dmg
+# Local dictionaries and SQLite sidecars
 *.sqlite*
 *.db
 *.db-wal

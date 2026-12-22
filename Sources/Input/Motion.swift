@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 
-/// A single native spring drives the visible surface and all of its contents.
+/// One native spring animates the EigenType candidate panel and its contents.
 /// Model geometry is always final, allowing a keystroke to commit immediately.
 struct Motion {
     static var enabled: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }

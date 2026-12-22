@@ -14,7 +14,7 @@ let server = IMKServer(name:Bundle.main.object(forInfoDictionaryKey:"InputMethod
 let notifications = DistributedNotificationCenter.default()
 let refreshed = notifications.addObserver(forName:Location.changed,object:nil,queue:.main) { _ in
     ranker.options = lexicon.options()
-    ZhiciInputController.active?.settingsChanged()
+    EigenTypeInputController.active?.settingsChanged()
 }
 // Use a separate connection and spelling index so maintenance never occupies
 // the key-event loop. Only the fact that the dictionary changed is broadcast.

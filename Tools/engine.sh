@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# librime runtime and headers used by EigenType.
 version=1.19.0
 archive="rime-$version-macOS-universal.tar.bz2"
 if [[ -f Vendor/lib/librime.1.dylib && -f Vendor/include/rime_api.h && -x Vendor/bin/rime_deployer ]]; then

@@ -1,4 +1,4 @@
-"""Keep the typed abbreviation as a candidate even if its definition appears later."""
+"""Build the EigenType English lookup table, preferring typed abbreviations over definitions."""
 from pathlib import Path
 entries = {}
 for name in ['en.dict.yaml','en_ext.dict.yaml','cn_en.txt']:

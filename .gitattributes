@@ -1,2 +1,5 @@
+# Keep third-party dictionaries out of EigenType language statistics.
 Vendor/** linguist-vendored
 Vendor/Data/** -diff
+docs/*.png binary
+docs/*.gif binary

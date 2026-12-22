@@ -6,7 +6,7 @@ import QuartzCore
 final class CandidatePanel: NSPanel {
     static let shared = CandidatePanel()
     private let canvas = CandidateView(frame:.zero)
-    private weak var owner: ZhiciInputController?
+    private weak var owner: EigenTypeInputController?
     private var above = false
     private var layoutID = 0
     private var lastFold = Motion.instant
@@ -33,7 +33,7 @@ final class CandidatePanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    func dismiss(_ requester: ZhiciInputController) {
+    func dismiss(_ requester: EigenTypeInputController) {
         if owner === requester {
             layoutID += 1
             orderOut(nil)
@@ -41,7 +41,7 @@ final class CandidatePanel: NSPanel {
             Motion.transaction { canvas.clear() }
         }
     }
-    func select(_ index:Int, for requester: ZhiciInputController) -> Bool {
+    func select(_ index:Int, for requester: EigenTypeInputController) -> Bool {
         guard owner === requester, isVisible else { return false }
         return canvas.select(index)
     }
@@ -56,7 +56,7 @@ final class CandidatePanel: NSPanel {
         let outer = rect.insetBy(dx:-margin,dy:-margin)
         if frame != outer { setFrame(outer,display:false) }
     }
-    func show(controller: ZhiciInputController, caret: NSRect, spelling: String, choices: [Choice],
+    func show(controller: EigenTypeInputController, caret: NSRect, spelling: String, choices: [Choice],
               page: Int, active: Int, more: Bool, privacy: Bool, expanded: Bool) {
         let fresh = owner !== controller || !isVisible
         let fold = !fresh && expanded != canvas.expanded && spelling == canvas.spelling && Motion.enabled

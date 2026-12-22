@@ -9,7 +9,7 @@ let jade = Color(nsColor:NSColor(name:nil) { color in
 })
 
 @main
-struct ZhiciCenter: App {
+struct EigenTypeCenter: App {
     @NSApplicationDelegateAdaptor(SelectionService.self) private var service
     private var center:Center { service.center }
     var body: some Scene {
