@@ -138,7 +138,7 @@ struct HelpView: View {
         ("回车","移动候选后或展开时确认选词，直接按回车保留输入原文"),
         ("− / = 或 [ / ]","在候选中翻页，也可以用触控板滚动"),
         ("Option + 数字","在拼音串中输入数字"),
-        ("Shift","按住输入大写字母。轻按切换中英文可在设置中开启"),
+        ("Shift","轻按切换中英文，未选词的字母按原样输入。按住可输入大写，轻按切换可在设置中关闭"),
         ("Shift + 空格","拆字选词，例如先输入 jiji 再按这两个键查找「喆」"),
         ("u + 笔画","横 h、竖 s、撇 p、捺 n、折 z、通配 x"),
         ("Option + Tab","按首字声调筛选候选，连续按可切换"),
@@ -187,7 +187,7 @@ struct HelpView: View {
                         Button("打开键盘设置") { Installer.keyboard() }
                         Button("重新安装") { center.perform(true) }.disabled(center.busy)
                         Spacer()
-                        Button("清空记忆…",role:.destructive) { clear = true }.disabled(center.total == 0)
+                        Button("清空记忆…",role:.destructive) { clear = true }
                         Button("移除输入法…",role:.destructive) { remove = true }.disabled(!center.installed)
                     }.padding(.vertical,11)
                     Divider()
@@ -206,7 +206,7 @@ struct HelpView: View {
         .alert("清空个人词库？",isPresented:$clear) {
             Button("取消",role:.cancel) { }
             Button("清空",role:.destructive) { center.db.clear(); center.notify() }
-        } message: { Text("会删除所有手动词条、自动术语和选词记忆，此操作无法撤销。") }
+        } message: { Text("会删除所有手动词条、自动术语、选词记忆和误键习惯，此操作无法撤销。") }
         .alert("移除 EigenType？",isPresented:$remove) {
             Button("取消",role:.cancel) { }
             Button("移除",role:.destructive) {

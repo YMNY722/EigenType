@@ -234,3 +234,15 @@ sort: by_weight
 取票吗	qu piao ma	70
 寄件吗	ji jian ma	70
 支付吗	zhi fu ma	80
+# 键盘操作。保留 ni an 和 nian 两条读音路径。
+你按	ni an	9800
+你按下	ni an xia	3600
+你按住	ni an zhu	4200
+按那个	an na ge	6800
+按两下	an liang xia	7200
+切换键	qie huan jian	9600
+中英文切换键	zhong ying wen qie huan jian	3200
+语言切换键	yu yan qie huan jian	2800
+中英切换键	zhong ying qie huan jian	2600
+确认键	que ren jian	5200
+退格键	tui ge jian	6800

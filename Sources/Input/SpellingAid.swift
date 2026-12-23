@@ -36,10 +36,12 @@ struct Reading {
 }
 
 struct SpellingFix {
-    let word:String
+    let word:String             // dictionary anchor inside the sentence
+    let start:Int
+    let syllables:[String]
     let display:String
-    let correct:String
-    var priority:Double
+    let priority:Double
+    var correct:String { syllables.joined() }
 }
 
 final class SpellingAid {
@@ -48,10 +50,17 @@ final class SpellingAid {
     private var variants = [String:[(String,Int)]]()
     private let copy = unsafeBitCast(-1,to:sqlite3_destructor_type.self)
     private struct Edit {
-        let display:String
-        let corrected:String
+        let parts:[String]
+        let position:Int
+        let typed:String
         let penalty:Int
         let broken:Bool
+        var habit:SpellingHabit { SpellingHabit(typed:typed,intended:parts[position]) }
+        var display:String {
+            var original = parts
+            original[position] = typed
+            return original.joined(separator:" ")
+        }
     }
 
     init(_ resources:URL) {
@@ -117,6 +126,13 @@ final class SpellingAid {
         let gains = Dictionary(uniqueKeysWithValues:rows.map { ($0.code,$0.weight) })
         let lost = old.reduce(0) { $0 + (gains[$1] ?? 0) } - new.reduce(0) { $0 + (gains[$1] ?? 0) }
         return lost >= 100
+    }
+
+    func joinSupport(_ word:String, in context:Surroundings) -> Double {
+        let keys = boundaryGrams(context.left,word) + boundaryGrams(word,context.right)
+        guard !keys.isEmpty else { return 0 }
+        let grams = query("SELECT gram,'',gain FROM grams WHERE gram IN (\(marks(keys.count)))",keys:keys)
+        return min(3,Double(grams.reduce(0) { $0 + $1.weight })/100)
     }
 
     // Estimate the gain over a shorter history at each word boundary.
@@ -213,7 +229,7 @@ final class SpellingAid {
 
     /// Keep each unchanged section on a valid syllable boundary. This permits
     /// a wrong letter to have split a syllable in the original decoder output.
-    private func repairs(_ input:String) -> [String:Edit] {
+    private func repairs(_ input:String, brokenOnly:Bool = false) -> [String:Edit] {
         let keys=Array(input.utf8), n=keys.count
         let (before,after) = boundaries(keys)
         var edits = [String:Edit]()
@@ -224,62 +240,133 @@ final class SpellingAid {
                 let typed=String(decoding:keys[i..<j],as:UTF8.self)
                 guard let possible=variants[typed] else { continue }
                 let broken = !syllables.contains(typed)
+                if brokenOnly && (!broken || typed.count < 2) { continue }
                 for (good,cost) in possible {
                     let correct = prefix+[good]+suffix
                     guard correct.count >= 2 else { continue }
                     let key=correct.joined()
                     let loss = cost + (broken ? 0:6) + (typed.count==1 ? 5:0)
                     if let old=edits[key], old.penalty < loss ||
-                        (old.penalty == loss && old.corrected.split(separator:" ").count <= correct.count) { continue }
-                    edits[key]=Edit(display:(prefix+[typed]+suffix).joined(separator:" "),
-                        corrected:correct.joined(separator:" "),penalty:loss,broken:broken)
+                        (old.penalty == loss && old.parts.count <= correct.count) { continue }
+                    edits[key]=Edit(parts:correct,position:prefix.count,typed:typed,penalty:loss,broken:broken)
                 }
             }
         }
         return edits
     }
 
-    func suspiciousTail(_ parts:[String]) -> Bool {
-        parts.count >= 4 && parts.suffix(3).contains { !syllables.contains($0) || $0=="o" || $0=="e" || $0=="a" }
+    func mistake(_ typed:String, _ intended:String) -> SpellingHabit? {
+        guard typed != intended, (3...96).contains(typed.count), abs(typed.count-intended.count) <= 1,
+              typed.allSatisfy({ $0.isRoman && $0.isLowercase }), readings(typed).isEmpty else { return nil }
+        if !syllables.contains(typed), variants[typed]?.contains(where:{ $0.0 == intended }) == true {
+            return SpellingHabit(typed:typed,intended:intended)
+        }
+        return repairs(typed,brokenOnly:true)[intended]?.habit
     }
 
-    func corrections(_ raw:String, original:[String], exact:[Reading], user:Lexicon?, prior:String,
+    // A single syllable lacks a dictionary word to anchor it. Offer a weak
+    // suggestion first and promote it only after repeat confirmations.
+    func singleRepair(_ raw:String, user:Lexicon?) -> (key:String,score:Double)? {
+        guard (3...7).contains(raw.count), !syllables.contains(raw), raw.contains(where:{"aeiouv".contains($0)}),
+              let options = variants[raw] else { return nil }
+        let counts = user?.spellingHabits(for:[raw]) ?? [:]
+        var best:(key:String,score:Double)?
+        for (key,cost) in options {
+            let uses = counts[SpellingHabit(typed:raw,intended:key)] ?? 0
+            guard uses >= 2 || cost <= 10 && key.count >= raw.count else { continue }
+            let score = uses >= 2 ? 106 + min(4,Double(uses)) : 101 - Double(cost)/10
+            if score > best?.score ?? 0 { best = (key,score) }
+        }
+        return best
+    }
+
+    // Each hypothesis changes one syllable, with a valid reading on BOTH
+    // sides. Look up all overlapping words in batches, never one query or a
+    // full sentence decode per possible segmentation.
+    func corrections(_ raw:String, original:[String], user:Lexicon?,
                      professional:[String:[Choice]]) -> [SpellingFix] {
-        guard (4...22).contains(raw.count), raw.allSatisfy({$0.isRoman && $0.isLowercase}),
-              exact.isEmpty, original.count >= 2 else { return [] }
-        let edits=repairs(raw)
-        guard !edits.isEmpty else { return [] }
-        let keys=Array(edits.keys)
-        var words=query("SELECT code,word,weight FROM sound WHERE code IN (\(marks(keys.count)))",keys:keys)
-        let personal=user?.inlineWords(for:Set(keys)) ?? [:]
-        for key in keys {
-            if let preferred=personal[key], preferred.allSatisfy(\.isHan) {
-                words.append(Reading(code:key,word:preferred,weight:250000))
+        guard (4...96).contains(raw.count), original.count >= 2 else { return [] }
+        let invalid = original.filter { !syllables.contains($0) }
+        let weakVowel = original.contains { $0 == "o" || $0 == "e" || $0 == "a" }
+        let partial = invalid.contains { $0.count == 1 }
+        // Keep fluent pinyin intact. An isolated vowel can be the second part
+        // of a broken syllable, e.g. "xi o" after omitting the 'a' in xiao.
+        guard !invalid.isEmpty || weakVowel else { return [] }
+        if invalid.count >= 2 && invalid.count == original.count { return [] }
+        let edits = repairs(raw,brokenOnly:true)
+        var suspect = Set<Int>(), cursor = 0
+        for part in original {
+            let end = cursor + part.count
+            if !syllables.contains(part) || invalid.isEmpty && ["o","e","a"].contains(part) {
+                suspect.formUnion(cursor..<end)
             }
-            if let item=professional[key]?.first, item.text.allSatisfy(\.isHan) {
-                words.append(Reading(code:key,word:item.text,weight:80000))
+            cursor = end
+        }
+        var spans = [String:[(Edit,Int)]]()
+        for (key,change) in edits {
+            let n = change.parts.count, pos = change.position
+            guard !invalid.isEmpty || original.count > n else { continue }
+            let offset = change.parts.prefix(pos).reduce(0) { $0 + $1.count }
+            guard !suspect.isDisjoint(with:offset..<(offset+change.typed.count)) else { continue }
+            if n <= 10 { spans[key,default:[]].append((change,0)) }
+            guard n >= 3 else { continue }
+            for start in max(0,pos-5)...pos {
+                let last = min(n,start+6)
+                let first = max(pos+1,start+2)
+                guard first <= last else { continue }
+                for stop in first...last where stop-start < n {
+                    let segment = change.parts[start..<stop].joined()
+                    if segment.count >= 4 { spans[segment,default:[]].append((change,start)) }
+                }
             }
         }
-        var best = [String:SpellingFix]()
-        for entry in words {
-            guard let change=edits[entry.code], entry.word.count == change.corrected.split(separator:" ").count else { continue }
-            let failed = change.broken && (original.count > entry.word.count || original.contains(where:{!syllables.contains($0)}))
-            let learned=personal[entry.code] == entry.word
-            let quality = min(7,max(0,log10(Double(entry.weight))-2)*2)
-            var priority = 96 + quality - Double(change.penalty)*0.47
-            if failed { priority += 11 }
-            // A complete series of initials is a valid input by itself.
-            if original.count == entry.word.count && original.contains(where:{$0.count==1 && !syllables.contains($0)}) {
-                priority = min(priority,93)
+        guard !spans.isEmpty else { return [] }
+        let habits = user?.spellingHabits(for:Set(edits.values.map(\.typed))) ?? [:]
+        let keys = Array(spans.keys)
+        var hits = [SpellingFix]()
+        for offset in stride(from:0,to:keys.count,by:400) {
+            let batch = Array(keys[offset...].prefix(400))
+            let personal = user?.inlineWords(for:Set(batch)) ?? [:]
+            var words = query("SELECT code,word,weight FROM sound WHERE code IN (\(marks(batch.count)))",keys:batch)
+            for key in batch {
+                if let word=personal[key], word.allSatisfy(\.isHan), Spelling(word).full == key {
+                    words.append(Reading(code:key,word:word,weight:250000))
+                }
+                if let item=professional[key]?.first, item.score >= 100, item.text.allSatisfy(\.isHan) {
+                    words.append(Reading(code:key,word:item.text,weight:80000))
+                }
             }
-            if learned { priority += 5 }
-            if let final=original.last, final.count == 1, !syllables.contains(final),
-               change.display.hasSuffix(" "+final) { priority = min(94,priority) }
-            if !prior.isEmpty && prior.hasSuffix(entry.word) { priority += 7 }
-            guard priority >= 88, priority > (best[entry.word]?.priority ?? 0) else { continue }
-            best[entry.word]=SpellingFix(word:entry.word,display:change.display,correct:change.corrected,priority:priority)
+            for entry in words {
+                let length = entry.word.count
+                for (change,start) in spans[entry.code] ?? [] {
+                    let end = start + length
+                    guard end <= change.parts.count, change.parts[start..<end].joined() == entry.code else { continue }
+                    let local = length < change.parts.count
+                    let uses = habits[change.habit] ?? 0
+                    let familiar = uses >= 2
+                    let quality = min(7,max(0,log10(Double(entry.weight))-2)*2)
+                    var priority = 107 + quality - Double(change.penalty)*0.47
+                    if local { priority += Double(min(3,length-2))*3 - 2 }
+                    if personal[entry.code] == entry.word { priority += 5 }
+                    if familiar { priority += min(6,2+Double(uses)) }
+                    // A lone initial can be intentional. A single occurrence
+                    // never promotes an uncertain edit over a valid shortcut.
+                    if partial && !familiar {
+                        if length == 2 { continue }
+                        if original.count == change.parts.count { priority = min(98,priority) }
+                    }
+                    if local && length == 2 && entry.weight < 1000 && !familiar { priority -= 7 }
+                    guard priority >= 96 else { continue }
+                    hits.append(SpellingFix(word:entry.word,start:start,syllables:change.parts,
+                                           display:change.display,priority:priority))
+                }
+            }
         }
-        return best.values.sorted { $0.priority == $1.priority ? $0.word<$1.word : $0.priority>$1.priority }
+        return hits.sorted {
+            if $0.priority != $1.priority { return $0.priority > $1.priority }
+            if $0.correct != $1.correct { return $0.correct < $1.correct }
+            return $0.word < $1.word
+        }
     }
 }
 

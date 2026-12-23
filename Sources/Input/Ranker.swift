@@ -79,7 +79,7 @@ final class Ranker {
         }
     }
 
-    func lookup(_ raw: String, previous: String, limit: Int = 20, filter: Filter = .normal) -> [Choice] {
+    func lookup(_ raw: String, previous: String, limit: Int = 20, filter: Filter = .normal, allowRepair: Bool = true) -> [Choice] {
         let letters = raw.lowercased()
         let code = Spelling.normalize(letters)
         guard !code.isEmpty else { return [] }
@@ -225,34 +225,15 @@ final class Ranker {
                 }
             }
         }
-        var repairs = [SpellingFix]()
         if chineseInput && !context.isEmpty {
             pool += contextual.ranked(code:code,in:context,readings:exact,dictionary:spell,db:db,useLinks:options.sentences)
         }
         if useContext && chineseInput, let phrase = contextual.phrases[code] {
             pool.append(Choice(text:phrase,origin:.context,score:128))
         }
-        if options.correction && chineseInput && !abbreviation && !pool.contains(where:{ $0.score >= 112 }) {
-            let segments=preedit.split(separator:" ").map(String.init)
-            let personal=options.privateMode ? nil:db
-            let terms=options.professional ? domains:[:]
-            repairs=spell.corrections(raw,original:segments,exact:exact,user:personal,
-                                      prior:context.left,professional:terms)
-            if repairs.isEmpty && exact.isEmpty && spell.suspiciousTail(segments),
-               let ending=repairEnding(segments,personal:personal,terms:terms) { repairs=[ending] }
-            let native = repairs.contains { $0.word == base.first }
-            for fix in repairs.prefix(3) {
-                var score=native ? min(94,fix.priority) : fix.priority
-                if let preferred = contextual.hint(fix.correct.replacingOccurrences(of:" ",with:""),in:context),
-                   preferred.0==fix.word { score = max(115,score+9) }
-                if fix.word != base.first {
-                    pool.append(Choice(text:fix.word,origin:.correction,score:score))
-                }
-            }
-        }
-        let syllables = preedit.split(separator:" ").map(String.init)
+        let syllables = preedit.split { $0 == " " || $0 == "'" }.map(String.init)
         var sentence = base.first
-        if code.count >= 6 && code.count < 72 && !letters.contains("'") {
+        if code.count >= 6 && code.count < 72 {
             let characters = Array(base.first ?? "")
             let aligned = characters.count == syllables.count && syllables.count >= 3 &&
                 syllables.count <= 22 && characters.allSatisfy(\.isHan)
@@ -282,9 +263,9 @@ final class Ranker {
            let choice = spell.languageChoice(sentence,syllables:syllables,in:context,exact:exact,singles:base) {
             pool.append(choice)
         }
-        if useContext && chineseInput && spelled, let sentence,
+        if useContext && chineseInput && (spelled || syllables.count >= 4), let sentence,
            let revised = contextual.resolve(syllables,in:sentence,context:context,
-                links:options.sentences && syllables.count >= 2 ? db.phraseLinks() : nil) {
+                links:spelled && options.sentences && syllables.count >= 2 ? db.phraseLinks() : nil) {
             pool.append(revised)
         }
         if spelled {
@@ -336,8 +317,34 @@ final class Ranker {
                 }
             }
         }
+        // Offer both readings even before the next word disambiguates them.
+        // A typed apostrophe explicitly requests the two-syllable reading.
+        if raw == "nian" || raw == "ni'an" {
+            pool.append(Choice(text:"你按",origin:.base,score:raw == "ni'an" ? 179.75 : 98))
+            if raw == "nian", let last = context.left.last, last.isNumber || "今去明每那这".contains(last) {
+                pool.append(Choice(text:"年",origin:.context,score:176))
+            }
+        }
+        var keyPress:(text:String,display:String)?
+        if useContext, letters.hasPrefix("nian") || letters.hasPrefix("qingnian"),
+           let original = pool.max(by:{ $0.score < $1.score }),
+           ![.system,.pinned,.literal,.completion].contains(original.origin),
+           original.index.map({ ZCConsumed(letters,Int32($0)) == letters.count }) ?? true {
+            let reading = mixed?.choice.text == original.text ? mixed?.display ?? preedit : preedit
+            keyPress = ContextScorer.keyPress(reading,source:original.text,in:context)
+            if let keyPress { pool.append(Choice(text:keyPress.text,origin:.context,score:171)) }
+        }
         var seen = Set<String>()
         var result = pool.sorted { $0.score > $1.score }.filter { seen.insert($0.text).inserted }
+        // Decide after normal ranking. The uncorrected sentence remains
+        // selectable and an unrelated homophone boost cannot hide a repair.
+        if allowRepair && options.correction && chineseInput && !abbreviation && exact.isEmpty,
+           mixed == nil, let first = result.first, first.text.allSatisfy(\.isHan),
+           first.origin != .system, first.origin != .pinned, !customKeys.contains(first.text),
+           !options.professional || domains[code] == nil,
+           !options.english || english[code]?.lowercased() != code {
+            applyRepair(raw,segments:syllables,previous:previous,context:context,to:&result)
+        }
         // Put a matching emoji on the first page without replacing the
         // default conversion or changing how much pinyin that conversion uses.
         if options.emoji, chineseInput, code.count >= 2, let first = result.first {
@@ -350,43 +357,118 @@ final class Ranker {
             }
         }
         if result.isEmpty { result = [Choice(text:raw,origin:.literal)] }
-        // Rime may already have suggested the same repair as our spell checker.
-        for fix in repairs.prefix(3) {
-            if let i = result.firstIndex(where:{ $0.text == fix.word }),
-               result[i].origin == .correction || (i == 0 && result[i].origin == .base) {
-                result[i].correctedCode = Spelling.normalize(fix.correct)
-            }
-        }
         if let first=result.first {
-            if let mixed, first.text == mixed.choice.text {
+            if let keyPress, first.text == keyPress.text {
+                preedit = keyPress.display
+            } else if raw == "nian" && first.text == "你按" {
+                preedit = "ni an"
+            } else if let mixed, first.text == mixed.choice.text {
                 preedit = mixed.display
-            } else if first.origin == .correction, let fix=repairs.first(where:{$0.word==first.text}) {
-                preedit = fix.display
             } else if first.text.allSatisfy({$0.isRoman || $0.isNumber}) && first.text.lowercased() == code {
                 preedit = raw
             }
         }
         return result
     }
-    /// When a longer sentence has an error in its last word, decode the fixed
-    /// sentence again so earlier syllables can benefit from the repaired ending.
-    private func repairEnding(_ parts:[String],personal:Lexicon?,terms:[String:[Choice]]) -> SpellingFix? {
-        guard parts.count<=22 else { return nil }
-        for split in max(1,parts.count-5)...(parts.count-3) {
-            let tail=Array(parts[split...]), key=tail.joined()
-            guard key.count>=5 else {continue}
-            let opts=spell.corrections(key,original:tail,exact:spell.readings(key),
-                user:personal,prior:"",professional:terms)
-            guard let top=opts.first,top.priority>100 else {continue}
-            let start=parts.prefix(split)
-            let corrected=start.joined()+top.correct.replacingOccurrences(of:" ",with:"")
-            guard let full=ZCChoices(corrected,0,1).first,full.count==split+top.word.count,full.allSatisfy(\.isHan),
-                  ZCConsumed(corrected,0)==corrected.count else {continue}
-            let word=String(full.prefix(split))+top.word
-            return SpellingFix(word:word,display:start.joined(separator:" ")+" "+top.display,
-                correct:start.joined(separator:" ")+" "+top.correct,priority:top.priority-1)
+    // Reuse the same decoder, context, personal vocabulary and homophone
+    // ranking as a correctly typed sentence. Do not recurse into correction or
+    // change the active composition's paging and marked text.
+    private func repairedReading(_ code:String, previous:String, length:Int) -> Choice? {
+        let saved = (preedit,more)
+        defer { (preedit,more) = saved }
+        let choices = lookup(code,previous:previous,limit:8,allowRepair:false)
+        return choices.first { item in
+            guard item.text.count == length, item.text.allSatisfy(\.isHan),
+                  item.origin != .completion && item.origin != .system else { return false }
+            if let index=item.index { return ZCConsumed(code,Int32(index)) == code.count }
+            return true
         }
-        return nil
+    }
+
+    private func applyRepair(_ raw:String, segments:[String], previous:String, context:Surroundings,
+                             to result:inout [Choice]) {
+        let user = options.privateMode ? nil : db
+        var hits = spell.corrections(raw,original:segments,user:user,professional:options.professional ? domains:[:])
+        if hits.isEmpty, let single = spell.singleRepair(raw,user:user),
+           let word = ZCChoices(single.key,0,1).first, word.count == 1, word.allSatisfy(\.isHan) {
+            hits.append(SpellingFix(word:word,start:0,syllables:[single.key],display:raw,priority:single.score))
+        }
+        guard !hits.isEmpty, let first = result.first else { return }
+        let groups = Dictionary(grouping:hits,by:\.correct)
+        var tried = Set<String>()
+        var candidates = [(text:String,fix:SpellingFix,score:Double)]()
+        for hit in hits where tried.insert(hit.correct).inserted {
+            if tried.count > 3 { break }
+            let count = hit.syllables.count
+            let reading = repairedReading(hit.correct,previous:previous,length:count)
+            let decoded = reading?.text ?? (hit.word.count == count ? hit.word : "")
+            guard decoded.count == count else { continue }
+            var best:(text:String,fix:SpellingFix,score:Double)?
+            var supportingSpans = Set<Range<Int>>()
+            for anchor in groups[hit.correct] ?? [] {
+                let start = anchor.start, end = start + anchor.word.count
+                let before = String(decoded.prefix(start)), after = String(decoded.dropFirst(end))
+                let joins = Surroundings(left:context.left+before,right:after+context.right)
+                let key = anchor.syllables[start..<end].joined()
+                let preferred = options.contextual && !options.privateMode ? contextual.hint(key,in:joins)?.0 : nil
+                let agrees = decoded == before + anchor.word + after
+                if agrees { supportingSpans.insert(start..<end) }
+                var score = anchor.priority + (agrees ? 2 : 0)
+                var text = decoded
+                if let preferred, preferred.count == anchor.word.count {
+                    text = before + preferred + after
+                    score += 7
+                } else if !agrees {
+                    guard (reading?.score ?? 0) <= 100 else { continue }
+                    let old = String(decoded.dropFirst(start).prefix(anchor.word.count))
+                    if spell.breaksPhrase(old,replacingWith:anchor.word,left:before,right:after) { continue }
+                    text = before + anchor.word + after
+                }
+                if score > best?.score ?? 0 { best = (text,anchor,score) }
+            }
+            if var best {
+                let start = best.fix.start, length = best.fix.word.count
+                // Overlapping dictionary phrases supporting the same reading
+                // carry more evidence than a high-frequency pair by itself.
+                if best.text == decoded && supportingSpans.count > 1 { best.score += 2.5 }
+                if options.contextual && !options.privateMode {
+                    let nearby = Surroundings(left:context.left + best.text.prefix(start),
+                        right:String(best.text.dropFirst(start+length)) + context.right)
+                    let word = String(best.text.dropFirst(start).prefix(length))
+                    best.score += spell.joinSupport(word,in:nearby)
+                }
+                if length == 2 && first.text.count < count { best.score = min(104,best.score) }
+                candidates.append(best)
+            }
+        }
+        candidates.sort { $0.score > $1.score }
+        guard let winner = candidates.first else { return }
+        let runner = candidates.dropFirst().first { $0.text != winner.text }?.score ?? 0
+        let protected = first.origin == .learned && first.score >= 138 || first.origin == .expression ||
+                        first.origin == .context && first.score > 160
+        let whole = winner.fix.word.count == winner.text.count
+        let confident = !protected && winner.score >= 105 && winner.score-runner >= (whole ? 1.25 : 2)
+        let same = first.text == winner.text
+        guard same || winner.score >= 99 else { return }
+        // Never teach Rime's implicit repair as a shortcut for the mistyped keys.
+        if same && protected { return }
+        // An explicit choice of a different homophone must also learn the
+        // corrected spelling, even if that choice came from the base decoder.
+        let homophones = Set((groups[winner.fix.correct] ?? []).filter {
+            $0.word.count == winner.text.count
+        }.map(\.word))
+        for i in result.indices where result[i].origin == .base && homophones.contains(result[i].text) {
+            result[i].correctedCode = winner.fix.correct
+        }
+        if same && !confident {
+            result[0].correctedCode = winner.fix.correct
+            return
+        }
+        let position = same || confident ? 0 : 1
+        result.removeAll { $0.text == winner.text }
+        let choice = Choice(text:winner.text,origin:.correction,score:winner.score,correctedCode:winner.fix.correct)
+        result.insert(choice,at:position)
+        if position == 0 { preedit = winner.fix.display }
     }
 
     private func chinesePhrase(_ syllables:[String], _ characters:[Character], custom:[String:String], context:Surroundings) -> Choice? {

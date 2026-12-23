@@ -57,6 +57,51 @@ final class ContextScorer {
         }
     }
     func reset() { last=Surroundings();tokens.removeAll() }
+
+    // "nian" can encode either one syllable or two. The difference changes
+    // the number of characters, so a homophone substitution cannot resolve it.
+    // Keep the decoder's object and any following sentence intact.
+    static func keyPress(_ spelling:String, source:String, in context:Surroundings) -> (text:String,display:String)? {
+        var parts = spelling.split { $0 == " " || $0 == "'" }.map(String.init)
+        let prefix = parts.first == "qing" ? 1 : 0
+        guard parts.indices.contains(prefix), parts[prefix] == "nian" else { return nil }
+        let before = prefix == 1 ? "请" : ""
+        let head = String(source.prefix(prefix+1))
+        guard ["年","念","黏","青年","请念","请年"].contains(head) else { return nil }
+        var tail = String(source.dropFirst(prefix+1))
+        let suffix = parts.dropFirst(prefix+1)
+        let keys = suffix.joined().lowercased()
+        let objects = ["按钮","键盘","按键","回车","空格","快捷键","切换键","方向键","删除键","退格键",
+                       "确认键","开关","电源键","中英文","音量键","鼠标","左键","右键"]
+        let nearby = String((tail+context.right).prefix(12))
+        let keyNames = ["shift","option","command","control","ctrl","alt","enter","return","tab","esc","fn"]
+        let physical = suffix.first { keyNames.contains($0.lowercased()) }
+        let button = objects.contains(where:nearby.contains) || physical != nil
+        let prompted = ["请","让","麻烦","建议","需要"].contains { context.left.hasSuffix($0) }
+        let pointing = ["nage","zhege"].contains { word in
+            keys.hasPrefix(word) && ["","jian","shishi","jianshishi"].contains(String(keys.dropFirst(word.count)))
+        }
+        guard button || pointing || prompted && keys.isEmpty || keys == "liangxia" else { return nil }
+        // Preserve the year in phrases like "2026 年那个时候".
+        if prefix == 0, let last = context.left.last, last.isNumber || "今去明每那这".contains(last) { return nil }
+        if suffix.first == "zhu", button, !tail.isEmpty {
+            tail = "住" + tail.dropFirst()
+        }
+        if let physical, let range = tail.range(of:physical,options:.caseInsensitive) {
+            let name = physical.lowercased() == "shift" ? "Shift" : physical
+            tail.replaceSubrange(range,with:name)
+        }
+        let trial = suffix.suffix(2).elementsEqual(["shi","shi"])
+        let object = suffix.dropLast(trial ? 2 : 0)
+        let key = object.last == "jian" && (pointing || physical != nil || object.suffix(3).elementsEqual(["qie","huan","jian"]))
+        let ending = (key ? "键" : "") + (trial ? "试试" : "")
+        if !ending.isEmpty {
+            guard tail.count >= ending.count else { return nil }
+            tail = String(tail.dropLast(ending.count)) + ending
+        }
+        parts.replaceSubrange(prefix...prefix,with:["ni","an"])
+        return (before+"你按"+tail,parts.joined(separator:" "))
+    }
     private func terms(_ context:Surroundings) -> [(String,Int)] {
         if last.left == context.left && last.right == context.right { return tokens }
         last = context

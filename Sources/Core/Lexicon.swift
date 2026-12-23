@@ -14,7 +14,7 @@ enum Location {
     static let center = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Applications/EigenType.app", isDirectory: true)
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.7.9"
+    static let build = "1.8.1"
 }
 
 extension Character {
@@ -67,6 +67,11 @@ struct Spelling {
     }
 }
 
+struct SpellingHabit: Hashable {
+    let typed:String
+    let intended:String
+}
+
 struct Options {
     var learning = true
     var compounds = true
@@ -77,7 +82,7 @@ struct Options {
     var privateMode = false
     var punctuation = true
     var english = true
-    var shiftSwitch = false
+    var shiftSwitch = true
     var restoreOnDelete = true
     var replacements = true
     var emoji = true
@@ -145,6 +150,9 @@ final class Lexicon {
         CREATE TABLE IF NOT EXISTS preferences(
             code TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, cue TEXT NOT NULL,
             weight REAL NOT NULL, updated REAL NOT NULL, PRIMARY KEY(code,a,b,cue)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS spelling_habits(
+            typed TEXT NOT NULL, intended TEXT NOT NULL, uses INTEGER NOT NULL,
+            PRIMARY KEY(typed,intended)) WITHOUT ROWID;
         CREATE TRIGGER IF NOT EXISTS forget_preference AFTER DELETE ON words BEGIN
             DELETE FROM preferences WHERE a=OLD.word OR b=OLD.word OR cue=OLD.word;
         END;
@@ -205,7 +213,7 @@ final class Lexicon {
                        correction: values["correction"] ?? true, contextual: values["contextual"] ?? true,
                        professional: values["professional"] ?? true, privateMode: values["privateMode"] ?? false,
                        punctuation: values["punctuation"] ?? true, english: values["english"] ?? true,
-                       shiftSwitch: values["shiftSwitch"] ?? false, restoreOnDelete: values["restoreOnDelete"] ?? true,
+                       shiftSwitch: values["shiftSwitch"] ?? true, restoreOnDelete: values["restoreOnDelete"] ?? true,
                        replacements: values["replacements"] ?? true,
                        emoji: values["emoji"] ?? true)
     }
@@ -553,7 +561,33 @@ final class Lexicon {
         sql("UPDATE words SET pinned=? WHERE word=?", [on ? 1 : 0,text])
     }
     func remove(_ text: String) { invalidateLinks(); sql("DELETE FROM words WHERE word=?", [text]) }
-    func clear() { pendingWords.removeAll(); invalidateLinks(); sql("DELETE FROM preferences"); sql("DELETE FROM words"); sql("PRAGMA wal_checkpoint(TRUNCATE)") }
+    // Store only one misspelled syllable and its confirmed reading. A habit
+    // is never a shortcut or a source of text candidates.
+    func spellingHabits(for typed:Set<String>) -> [SpellingHabit:Int] {
+        guard !typed.isEmpty else { return [:] }
+        let marks = Array(repeating:"?",count:typed.count).joined(separator:",")
+        var counts = [SpellingHabit:Int]()
+        sql("SELECT typed,intended,uses FROM spelling_habits WHERE typed IN (\(marks))",Array(typed)) { row in
+            counts[SpellingHabit(typed:self.string(row,0),intended:self.string(row,1))] = self.integer(row,2)
+        }
+        return counts
+    }
+    func recordHabit(_ habit:SpellingHabit) {
+        sql("""
+            INSERT INTO spelling_habits VALUES(?,?,1)
+            ON CONFLICT(typed,intended) DO UPDATE SET uses=uses+1
+            """,[habit.typed,habit.intended])
+    }
+    func undoHabit(_ habit:SpellingHabit) {
+        let keys = [habit.typed,habit.intended]
+        sql("UPDATE spelling_habits SET uses=uses-1 WHERE typed=? AND intended=?",keys)
+        sql("DELETE FROM spelling_habits WHERE typed=? AND intended=? AND uses<=0",keys)
+    }
+    func clear() {
+        pendingWords.removeAll(); invalidateLinks()
+        sql("DELETE FROM spelling_habits"); sql("DELETE FROM preferences"); sql("DELETE FROM words")
+        sql("PRAGMA wal_checkpoint(TRUNCATE)")
+    }
     func undo(_ change:Change) {
         invalidateLinks()
         let text = change.text, previous = change.previous

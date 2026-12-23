@@ -1,13 +1,29 @@
 import Cocoa
 import InputMethodKit
 
+// Some IMK clients omit the physical key code on modifier changes.
+// Any intervening key or other modifier cancels the tap.
+struct ShiftTap {
+    private var down:TimeInterval?
+    mutating func handle(_ event:NSEvent) -> Bool {
+        let start = down
+        down = nil
+        guard event.type == .flagsChanged, [0,56,60].contains(event.keyCode) else { return false }
+        let flags = event.modifierFlags.intersection([.shift,.option,.control,.command,.capsLock,.function])
+        if flags == .shift && start == nil { down = event.timestamp }
+        guard flags.isEmpty, let start else { return false }
+        return (0...0.5).contains(event.timestamp - start)
+    }
+}
+
 @objc(EigenTypeInputController)
 final class EigenTypeInputController: IMKInputController {
     static weak var active: EigenTypeInputController?
     private static var romanMode = false
-    private lazy var learner = Learning(lexicon)
+    private lazy var learner = Learning(lexicon,identifyMistake:ranker.spell.mistake)
     private lazy var sentence = SentenceDraft(lexicon)
     private var raw = ""
+    private var editedFrom: String?
     private var caret = 0
     private var confirmed = [Piece]()
     // A conversion is one editing step, even when unconverted keys follow it.
@@ -33,7 +49,7 @@ final class EigenTypeInputController: IMKInputController {
     }
     private let columns = 5
     private var size: Int { expanded ? 25 : columns }
-    private var shiftPressed = false
+    private var shiftTap = ShiftTap()
     private var openDouble = true, openSingle = true
     private var decimal = false
     private var replacing = false
@@ -55,7 +71,7 @@ final class EigenTypeInputController: IMKInputController {
         ranker.resetContext()
         ranker.options = lexicon.options()
         readSystemShortcuts()
-        shiftPressed = false
+        shiftTap = ShiftTap()
         decimal = false
         learner.boundary()
     }
@@ -66,7 +82,7 @@ final class EigenTypeInputController: IMKInputController {
         if Self.active === self { Self.active = nil; ranker.replacements.removeAll() }
         lastConversion = nil
         learner.boundary()
-        shiftPressed = false
+        shiftTap = ShiftTap()
         super.deactivateServer(sender)
     }
     override func inputControllerWillClose() {
@@ -77,7 +93,7 @@ final class EigenTypeInputController: IMKInputController {
     override func hidePalettes() { CandidatePanel.shared.dismiss(self) }
 
     private func reset() {
-        raw = ""; caret = 0; page = 0; selected = 0; expanded = false; navigated = false
+        raw = ""; editedFrom = nil; caret = 0; page = 0; selected = 0; expanded = false; navigated = false
         filter = .normal
         undoSegmentFirst = false
         precedingWord = ""
@@ -114,7 +130,7 @@ final class EigenTypeInputController: IMKInputController {
         let bounds = ZCNearby(target,selection)
         if range == nil, selection.location != NSNotFound {
             let moved = commitEnd.map { selection.location != $0 } ?? false
-            let stale = !bounds[0].isEmpty && !bounds[0].hasSuffix(learner.previous)
+            let stale = !learner.previous.isEmpty && !bounds[0].isEmpty && !bounds[0].hasSuffix(learner.previous)
             if selection.length > 0 || moved || stale {
                 sentence.end()
                 learner.boundary()
@@ -246,6 +262,7 @@ final class EigenTypeInputController: IMKInputController {
         let keys = parts.map(\.code).joined()
         let left = nearby.left
         let offered = initialSuggestion
+        let revision = editedFrom
         commitEnd = markedStart.map { $0 + text.utf16.count }
         reset()
         write(text)
@@ -254,7 +271,7 @@ final class EigenTypeInputController: IMKInputController {
         }
         if learning {
             let knownEnglish = ranker.english[text.lowercased()]?.lowercased() == text.lowercased()
-            learner.record(parts,explicit:explicit,options:ranker.options,isDomain:ranker.known.contains(text) || knownEnglish,literal:literal,left:left,offered:offered)
+            learner.record(parts,explicit:explicit,options:ranker.options,isDomain:ranker.known.contains(text) || knownEnglish,literal:literal,left:left,offered:offered,editedFrom:revision)
             sentence.append(text,counted:learner.lastCounted,options:ranker.options)
         } else { sentence.end(); learner.boundary() }
     }
@@ -273,8 +290,14 @@ final class EigenTypeInputController: IMKInputController {
         let n = used > 0 ? used : raw.count
         let picked = explicit || page > 0 || i > 0
         let rest = String(raw.dropFirst(n).drop(while: { $0 == "'" }))
+        var corrected = rest.isEmpty ? value.correctedCode : nil
+        if rest.isEmpty, picked, corrected == nil, value.origin == .base,
+           value.text.allSatisfy(\.isHan), candidates.contains(where:{ $0.correctedCode != nil }) {
+            let full = Spelling(value.text).full
+            if ranker.spell.mistake(raw,full) != nil { corrected = full }
+        }
         let piece = Piece(text:value.text,code:String(raw.dropLast(rest.count)),selected:picked,
-                          correctedCode:rest.isEmpty ? value.correctedCode : nil)
+                          correctedCode:corrected)
         if !rest.isEmpty {
             confirmed.append(piece); raw = rest; caret = rest.count
             undoSegmentFirst = true
@@ -300,6 +323,11 @@ final class EigenTypeInputController: IMKInputController {
         raw.insert(c,at:raw.index(raw.startIndex,offsetBy:caret))
         caret += 1; refresh()
     }
+    private func rememberEdit() {
+        guard editedFrom == nil, ranker.options.learning, ranker.options.correction,
+              !ranker.options.privateMode else { return }
+        editedFrom = confirmed.map(\.code).joined() + raw
+    }
     private func backspace() -> Bool {
         guard composing else {
             var count = 1
@@ -323,6 +351,7 @@ final class EigenTypeInputController: IMKInputController {
             undoSegmentFirst = !confirmed.isEmpty
             if confirmed.isEmpty { initialSuggestion = "" }
         } else if caret > 0 {
+            rememberEdit()
             caret -= 1
             raw.remove(at:raw.index(raw.startIndex,offsetBy:caret))
             if raw.isEmpty, let piece = confirmed.popLast() {
@@ -333,6 +362,8 @@ final class EigenTypeInputController: IMKInputController {
         return true
     }
     func settingsChanged() {
+        shiftTap = ShiftTap()
+        editedFrom = nil
         nearby = Surroundings()
         precedingWord = ""
         sentence.reset(); ranker.resetContext()
@@ -341,8 +372,13 @@ final class EigenTypeInputController: IMKInputController {
         if composing { refresh() }
     }
     private func toggleRoman() {
-        if composing { literal() }
+        // Commit the confirmed prefix and exact remaining keys once. A mode
+        // change is not an English vocabulary pick or a spelling correction.
+        if composing { commitComposition(nil) }
         sentence.end()
+        lastConversion = nil
+        commitEnd = nil
+        decimal = false
         Self.romanMode.toggle()
         learner.boundary()
         ModeIndicator.show(Self.romanMode ? "英":"中",at:client())
@@ -352,17 +388,7 @@ final class EigenTypeInputController: IMKInputController {
         guard let event else { return false }
         let key = Int(event.keyCode)
         let flags = event.modifierFlags
-        if event.type == .flagsChanged {
-            if ranker.options.shiftSwitch && (key == 56 || key == 60) {
-                if flags.contains(.shift) {
-                    shiftPressed = flags.intersection([.command,.option,.control]).isEmpty
-                } else if shiftPressed {
-                    shiftPressed = false; toggleRoman()
-                }
-            } else { shiftPressed = false }
-            return false
-        }
-        shiftPressed = false
+        if ranker.options.shiftSwitch && shiftTap.handle(event) { toggleRoman() }
         guard event.type == .keyDown else { return false }
         let modifiers = flags.intersection([.command,.option,.control,.shift])
         if key == 51, !composing, !Self.romanMode, !flags.contains(.capsLock), !event.isARepeat,
@@ -424,7 +450,7 @@ final class EigenTypeInputController: IMKInputController {
             case 115: undoSegmentFirst = false; caret = 0; drawPanel(mark:true); return true
             case 119: undoSegmentFirst = false; caret = raw.count; drawPanel(mark:true); return true
             case 117:
-                if caret < raw.count { undoSegmentFirst = false; raw.remove(at:raw.index(raw.startIndex,offsetBy:caret)); refresh() }
+                if caret < raw.count { rememberEdit(); undoSegmentFirst = false; raw.remove(at:raw.index(raw.startIndex,offsetBy:caret)); refresh() }
                 return true
             case 125:
                 if expanded { navigate(columns) } else { toggleGrid() }

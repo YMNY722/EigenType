@@ -45,8 +45,11 @@ final class Learning {
     private var recent: [Piece] = []
     private var lastTime: TimeInterval = 0
     private var remaining = 0
-    private var erasedWord: (text:String,previous:String)?
-    private var committed: (text:String,previous:String)?
+    private typealias Conversion = (text:String,previous:String,keys:String)
+    private var erasedWord: Conversion?
+    private var committed: Conversion?
+    private let identifyMistake: ((String,String) -> SpellingHabit?)?
+    private var habitUndo: SpellingHabit?
     private var pendingAdded = Set<String>()
     private var preferenceUndo = [Lexicon.Preference]()
     private var changes = [Lexicon.Change]()
@@ -54,10 +57,13 @@ final class Learning {
     var editableCount:Int { now - lastTime < 12 ? remaining : 0 }
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     var previous: String { now - lastTime < 12 ? recent.last?.text ?? "" : "" }
-    init(_ db: Lexicon) { self.db = db }
+    init(_ db: Lexicon, identifyMistake: ((String,String) -> SpellingHabit?)? = nil) {
+        self.db = db
+        self.identifyMistake = identifyMistake
+    }
     func boundary() {
         recent.removeAll(); changes.removeAll(); preferenceUndo.removeAll()
-        pendingAdded.removeAll(); committed = nil; erasedWord = nil
+        pendingAdded.removeAll(); committed = nil; erasedWord = nil; habitUndo = nil
         remaining = 0; lastTime = 0
     }
     func forgetTransient() { boundary(); db.pendingWords.removeAll() }
@@ -76,16 +82,42 @@ final class Learning {
         guard let last = committed else { return }
         committed = nil
         erasedWord = last
+        if let habitUndo { db.undoHabit(habitUndo); self.habitUndo = nil }
         for change in changes.reversed() { db.undo(change) }
         db.savePreferences(preferenceUndo)
         db.pendingWords.subtract(pendingAdded)
         changes.removeAll(); preferenceUndo.removeAll(); pendingAdded.removeAll()
     }
 
-    func record(_ pieces: [Piece], explicit: Bool, options: Options, isDomain: Bool = false, literal: Bool = false, left:String = "", offered:String = "") {
+    func record(_ pieces: [Piece], explicit: Bool, options: Options, isDomain: Bool = false, literal: Bool = false, left:String = "", offered:String = "", editedFrom:String? = nil) {
         var text = pieces.map(\.text).joined()
         var code = pieces.map(\.learningCode).joined()
         guard !options.privateMode, options.learning else { boundary(); return }
+        if now - lastTime >= 12 { boundary() }
+        let keys = pieces.map(\.code).joined()
+        // Explicitly choosing a repair and retyping a misspelling are evidence.
+        // A default conversion, a homophone change or Delete alone is not.
+        var habit: SpellingHabit?
+        if options.correction, !literal, text.allSatisfy(\.isHan), let identifyMistake {
+            if let part = pieces.first(where:{ $0.correctedCode != nil && ($0.selected ?? explicit) }) {
+                habit = identifyMistake(part.code,part.learningCode)
+            } else if editedFrom != nil || erasedWord != nil, keys == code, Spelling(text).full == code {
+                if let editedFrom { habit = identifyMistake(editedFrom,code) }
+                if habit == nil, let prior = erasedWord {
+                    let kept = String(prior.text.prefix(remaining))
+                    if kept.isEmpty || left.hasSuffix(kept) {
+                        habit = identifyMistake(prior.keys,Spelling(kept).full + code)
+                    }
+                }
+            }
+        }
+        func rememberConversion(_ previous:String) {
+            committed = (text,previous,keys)
+            remaining = pieces.reduce(0) { $0 + $1.text.count }
+            lastTime = now
+            habitUndo = habit
+            if let habit { db.recordHabit(habit) }
+        }
         func note(_ entry: String, _ key: String, picked: Bool, term: Bool, following: String = "", cue: String? = nil) {
             if let change = db.learn(entry,typed:key,explicit:picked,term:term,previous:following,choiceCue:cue) {
                 changes.append(change)
@@ -106,14 +138,13 @@ final class Learning {
              || text.contains { "吗呢了".contains($0) } || text.hasPrefix("请"))
         if blocked || !Vocabulary.allowed(text) {
             boundary()
-            guard options.compounds, !literal, pieces.count > 1 else { return }
-            noteSegments(restricted:true)
-            committed = (text,"")
-            lastTime = now
-            remaining = text.count
+            // A long sentence can teach a syllable without saving the sentence.
+            if options.compounds, !literal, pieces.count > 1 { noteSegments(restricted:true) }
+            if habit != nil || !changes.isEmpty || (!literal && text.allSatisfy(\.isHan)) {
+                rememberConversion("")
+            }
             return
         }
-        if now - lastTime >= 12 { boundary() }
         var prev = previous
         var rejected = ""
         if remaining == 0, !literal, let erasedWord, Lexicon.comparisonKey(text,erasedWord.text,typed:code) != nil {
@@ -137,12 +168,10 @@ final class Learning {
         preferenceUndo.removeAll()
         pendingAdded.removeAll()
         erasedWord = nil
-        committed = (text,prev)
-        remaining = pieces.reduce(0) { $0 + $1.text.count }
-        lastTime = now
+        if !options.compounds && (literal || pieces.count > 1) { boundary(); return }
+        rememberConversion(prev)
         let chinese = text.allSatisfy(\.isHan)
         let nativeTerm = isDomain || Vocabulary.technical(text) || pieces.count > 1
-        if !options.compounds && (literal || pieces.count > 1) { boundary(); return }
         let picked = !rejected.isEmpty || explicit || pieces.count > 1
         let deliberate = picked && chinese && !literal
         // A new inferred phrase or an unrecognized literal is weaker evidence
