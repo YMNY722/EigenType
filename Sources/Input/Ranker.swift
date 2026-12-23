@@ -336,14 +336,29 @@ final class Ranker {
         }
         var seen = Set<String>()
         var result = pool.sorted { $0.score > $1.score }.filter { seen.insert($0.text).inserted }
+        // A typo at the start may leave Rime with no candidates at all.
+        let noReading = result.isEmpty
+        if noReading { result = [Choice(text:raw,origin:.literal)] }
         // Decide after normal ranking. The uncorrected sentence remains
         // selectable and an unrelated homophone boost cannot hide a repair.
         if allowRepair && options.correction && chineseInput && !abbreviation && exact.isEmpty,
-           mixed == nil, let first = result.first, first.text.allSatisfy(\.isHan),
+           let first = result.first,
            first.origin != .system, first.origin != .pinned, !customKeys.contains(first.text),
            !options.professional || domains[code] == nil,
            !options.english || english[code]?.lowercased() != code {
-            applyRepair(raw,segments:syllables,previous:previous,context:context,to:&result)
+            if mixed == nil && (noReading || first.text.allSatisfy(\.isHan)) {
+                applyRepair(raw,segments:syllables,previous:previous,context:context,to:&result)
+            }
+            // Preserve a complete reading, a possible English name or a
+            // shortcut. Only fill a missing suggestion, never displace it.
+            if (first.origin == .base || first.origin == .language || noReading),
+               !result.contains(where:{ $0.correctedCode != nil }),
+               let word = spell.alternateWord(raw,segments:syllables) {
+                let best = repairedReading(word.code,previous:previous,length:word.word.count)?.text ?? word.word
+                if !seen.contains(best) {
+                    result.insert(Choice(text:best,origin:.correction,correctedCode:word.code),at:noReading ? 0 : 1)
+                }
+            }
         }
         // Put a matching emoji on the first page without replacing the
         // default conversion or changing how much pinyin that conversion uses.
@@ -356,7 +371,6 @@ final class Ranker {
                 }
             }
         }
-        if result.isEmpty { result = [Choice(text:raw,origin:.literal)] }
         if let first=result.first {
             if let keyPress, first.text == keyPress.text {
                 preedit = keyPress.display
@@ -437,7 +451,11 @@ final class Ranker {
                     let word = String(best.text.dropFirst(start).prefix(length))
                     best.score += spell.joinSupport(word,in:nearby)
                 }
-                if length == 2 && first.text.count < count { best.score = min(104,best.score) }
+                // A collapsed preedit leaves just the decoded prefix. It is
+                // not a competing full reading of the original syllables.
+                if length == 2 && first.text.count < count && segments.count >= count {
+                    best.score = min(104,best.score)
+                }
                 candidates.append(best)
             }
         }
@@ -445,9 +463,12 @@ final class Ranker {
         guard let winner = candidates.first else { return }
         let runner = candidates.dropFirst().first { $0.text != winner.text }?.score ?? 0
         let protected = first.origin == .learned && first.score >= 138 || first.origin == .expression ||
-                        first.origin == .context && first.score > 160
+                        first.origin == .context && (first.score > 160 || winner.fix.fallback)
         let whole = winner.fix.word.count == winner.text.count
-        let confident = !protected && winner.score >= 105 && winner.score-runner >= (whole ? 1.25 : 2)
+        let incomplete = segments.count < winner.fix.syllables.count && first.text.count < winner.text.count &&
+            !candidates.contains { $0.text == first.text }
+        let confident = !protected && (incomplete ? winner.score >= 101 :
+            winner.score >= 105 && winner.score-runner >= (whole ? 1.25 : 2))
         let same = first.text == winner.text
         guard same || winner.score >= 99 else { return }
         // Never teach Rime's implicit repair as a shortcut for the mistyped keys.
@@ -464,11 +485,28 @@ final class Ranker {
             result[0].correctedCode = winner.fix.correct
             return
         }
-        let position = same || confident ? 0 : 1
+        let position = same || confident || first.origin == .literal ? 0 : 1
         result.removeAll { $0.text == winner.text }
         let choice = Choice(text:winner.text,origin:.correction,score:winner.score,correctedCode:winner.fix.correct)
         result.insert(choice,at:position)
         if position == 0 { preedit = winner.fix.display }
+        if position == 0 && segments.count < winner.fix.syllables.count {
+            // Keep alternative whole words selectable even when the original
+            // decoder only offered a single character for the first syllable.
+            var shown = Set(result.map(\.text))
+            var alternatives = (groups[winner.fix.correct] ?? []).filter {
+                homophones.contains($0.word) && shown.insert($0.word).inserted
+            }.prefix(2).map {
+                Choice(text:$0.word,origin:.correction,score:$0.priority,correctedCode:winner.fix.correct)
+            }
+            if let next = candidates.dropFirst().first(where: {
+                $0.score >= winner.score - 2 && !shown.contains($0.text)
+            }) {
+                alternatives.insert(Choice(text:next.text,origin:.correction,score:next.score,
+                                           correctedCode:next.fix.correct),at:0)
+            }
+            result.insert(contentsOf:alternatives,at:1)
+        }
     }
 
     private func chinesePhrase(_ syllables:[String], _ characters:[Character], custom:[String:String], context:Surroundings) -> Choice? {

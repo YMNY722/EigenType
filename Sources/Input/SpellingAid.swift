@@ -41,6 +41,7 @@ struct SpellingFix {
     let syllables:[String]
     let display:String
     let priority:Double
+    var fallback = false
     var correct:String { syllables.joined() }
 }
 
@@ -229,7 +230,7 @@ final class SpellingAid {
 
     /// Keep each unchanged section on a valid syllable boundary. This permits
     /// a wrong letter to have split a syllable in the original decoder output.
-    private func repairs(_ input:String, brokenOnly:Bool = false) -> [String:Edit] {
+    private func repairs(_ input:String, brokenOnly:Bool = false, recoverExtra:Bool = false) -> [String:Edit] {
         let keys=Array(input.utf8), n=keys.count
         let (before,after) = boundaries(keys)
         var edits = [String:Edit]()
@@ -238,9 +239,19 @@ final class SpellingAid {
             for j in (i+1)...min(n,i+7) {
                 guard let suffix=after[j] else { continue }
                 let typed=String(decoding:keys[i..<j],as:UTF8.self)
-                guard let possible=variants[typed] else { continue }
                 let broken = !syllables.contains(typed)
                 if brokenOnly && (!broken || typed.count < 2) { continue }
+                var possible = variants[typed] ?? []
+                // A stray key need not be next to the intended key. Only try
+                // this on a broken span with valid syllables on either side.
+                if recoverExtra && broken && j-i >= 3 {
+                    for k in i..<j {
+                        let good = String(decoding:keys[i..<k] + keys[(k+1)..<j],as:UTF8.self)
+                        if syllables.contains(good), !possible.contains(where:{ $0.0 == good }) {
+                            possible.append((good,16))
+                        }
+                    }
+                }
                 for (good,cost) in possible {
                     let correct = prefix+[good]+suffix
                     guard correct.count >= 2 else { continue }
@@ -261,7 +272,7 @@ final class SpellingAid {
         if !syllables.contains(typed), variants[typed]?.contains(where:{ $0.0 == intended }) == true {
             return SpellingHabit(typed:typed,intended:intended)
         }
-        return repairs(typed,brokenOnly:true)[intended]?.habit
+        return repairs(typed,brokenOnly:true,recoverExtra:typed.count > intended.count)[intended]?.habit
     }
 
     // A single syllable lacks a dictionary word to anchor it. Offer a weak
@@ -285,15 +296,21 @@ final class SpellingAid {
     // full sentence decode per possible segmentation.
     func corrections(_ raw:String, original:[String], user:Lexicon?,
                      professional:[String:[Choice]]) -> [SpellingFix] {
-        guard (4...96).contains(raw.count), original.count >= 2 else { return [] }
+        guard (4...96).contains(raw.count) else { return [] }
+        // Rime can return the whole input as one unparsed chunk (or no
+        // preedit). Reconstruct syllable boundaries from the original keys.
+        let original = original.isEmpty ? [raw] : original
         let invalid = original.filter { !syllables.contains($0) }
         let weakVowel = original.contains { $0 == "o" || $0 == "e" || $0 == "a" }
         let partial = invalid.contains { $0.count == 1 }
+        let edgeInitial = partial && invalid.count == 1 &&
+            (original.last == invalid.first || original.first == invalid.first)
         // Keep fluent pinyin intact. An isolated vowel can be the second part
         // of a broken syllable, e.g. "xi o" after omitting the 'a' in xiao.
         guard !invalid.isEmpty || weakVowel else { return [] }
-        if invalid.count >= 2 && invalid.count == original.count { return [] }
-        let edits = repairs(raw,brokenOnly:true)
+        if original.allSatisfy({ $0.count == 1 }) { return [] }
+        let collapsed = invalid.contains { $0.count > 1 }
+        let edits = repairs(raw,brokenOnly:true,recoverExtra:collapsed || (partial && !edgeInitial))
         var suspect = Set<Int>(), cursor = 0
         for part in original {
             let end = cursor + part.count
@@ -323,7 +340,7 @@ final class SpellingAid {
         guard !spans.isEmpty else { return [] }
         let habits = user?.spellingHabits(for:Set(edits.values.map(\.typed))) ?? [:]
         let keys = Array(spans.keys)
-        var hits = [SpellingFix]()
+        var hits = [SpellingFix](), fallback = [SpellingFix]()
         for offset in stride(from:0,to:keys.count,by:400) {
             let batch = Array(keys[offset...].prefix(400))
             let personal = user?.inlineWords(for:Set(batch)) ?? [:]
@@ -347,26 +364,60 @@ final class SpellingAid {
                     let quality = min(7,max(0,log10(Double(entry.weight))-2)*2)
                     var priority = 107 + quality - Double(change.penalty)*0.47
                     if local { priority += Double(min(3,length-2))*3 - 2 }
+                    // When syllables merged, a complete dictionary phrase is
+                    // stronger evidence than an isolated two-character match.
+                    if collapsed && !local && original.count < change.parts.count {
+                        if length >= 4 { priority += 6 }
+                        else { priority += max(0,quality-4) }
+                    }
                     if personal[entry.code] == entry.word { priority += 5 }
                     if familiar { priority += min(6,2+Double(uses)) }
-                    // A lone initial can be intentional. A single occurrence
-                    // never promotes an uncertain edit over a valid shortcut.
+                    // A split syllable such as "x ang" can still be "xiang".
+                    // Preserve genuine initials, including a trailing initial.
                     if partial && !familiar {
-                        if length == 2 { continue }
-                        if original.count == change.parts.count { priority = min(98,priority) }
+                        let rejoins = original.count > change.parts.count
+                        if length == 2 && !rejoins { continue }
+                        if original.count == change.parts.count ||
+                            (length == 2 && (edgeInitial || change.typed.count < 3 || change.penalty >= 16)) {
+                            priority = min(98,priority)
+                        }
                     }
                     if local && length == 2 && entry.weight < 1000 && !familiar { priority -= 7 }
                     guard priority >= 96 else { continue }
-                    hits.append(SpellingFix(word:entry.word,start:start,syllables:change.parts,
-                                           display:change.display,priority:priority))
+                    let reserve = !familiar && ((change.penalty >= 16 && local) || (partial && length == 2))
+                    let hit = SpellingFix(word:entry.word,start:start,syllables:change.parts,
+                                          display:change.display,priority:priority,fallback:reserve)
+                    if reserve { fallback.append(hit) } else { hits.append(hit) }
                 }
             }
         }
-        return hits.sorted {
+        return (hits.isEmpty ? fallback : hits).sorted {
             if $0.priority != $1.priority { return $0.priority > $1.priority }
             if $0.correct != $1.correct { return $0.correct < $1.correct }
             return $0.word < $1.word
         }
+    }
+
+    // An extra key can create a *valid* but unrelated syllable, or a swap
+    // can straddle two syllables. In either case a single-syllable edit can
+    // miss the word entirely. Check common whole words in one indexed query.
+    func alternateWord(_ raw:String, segments:[String]) -> Reading? {
+        guard (5...20).contains(raw.count), !segments.isEmpty,
+              !segments.allSatisfy({ $0.count == 1 }) else { return nil }
+        let broken = segments.contains { $0.count > 1 && !syllables.contains($0) }
+        guard broken || (segments.count >= 3 && segments.allSatisfy(syllables.contains)) else { return nil }
+        let keys = Array(raw.utf8)
+        var options = Set<String>()
+        for i in keys.indices {
+            options.insert(String(decoding:keys[..<i] + keys[(i+1)...],as:UTF8.self))
+            if i+1 < keys.count && keys[i] != keys[i+1] {
+                var swapped = keys
+                swapped.swapAt(i,i+1)
+                options.insert(String(decoding:swapped,as:UTF8.self))
+            }
+        }
+        let rows = query("SELECT code,word,weight FROM sound WHERE code IN (\(marks(options.count))) AND weight >= 10000 ORDER BY weight DESC",keys:Array(options))
+        return rows.first { broken || $0.word.count < segments.count }
     }
 }
 

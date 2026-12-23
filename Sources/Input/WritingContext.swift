@@ -44,8 +44,9 @@ final class ContextScorer {
         if let data=try? String(contentsOf:resources.appendingPathComponent("context.tsv"),encoding:.utf8) {
             for row in data.split(separator:"\n") where !row.hasPrefix("#") {
                 let parts=row.split(separator:"\t")
-                guard parts.count==2 else { continue }
-                let word=String(parts[1]), code=Spelling(word).full
+                guard (2...3).contains(parts.count) else { continue }
+                let word=String(parts[1])
+                let code=parts.count == 3 ? String(parts[2]) : Spelling(word).full
                 for item in parts[0].split(separator:" ") {
                     let left=String(item)
                     hints[code,default:[]].append(Cue(context:left,word:word))
