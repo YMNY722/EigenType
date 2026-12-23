@@ -348,6 +348,12 @@ final class Ranker {
            !options.english || english[code]?.lowercased() != code {
             if mixed == nil && (noReading || first.text.allSatisfy(\.isHan)) {
                 applyRepair(raw,segments:syllables,previous:previous,context:context,to:&result)
+            } else if let mixed, mixed.choice.origin == .language, first.origin == .language,
+                      first.text == mixed.choice.text {
+                // A broken syllable may itself be an English word (e.g. tying).
+                // Leave explicit English, personal and technical terms alone.
+                let token = mixed.choice.text.filter(\.isRoman)
+                applyRepair(raw,segments:syllables,previous:previous,context:context,englishGuess:token,to:&result)
             }
             // Preserve a complete reading, a possible English name or a
             // shortcut. Only fill a missing suggestion, never displace it.
@@ -400,10 +406,16 @@ final class Ranker {
     }
 
     private func applyRepair(_ raw:String, segments:[String], previous:String, context:Surroundings,
-                             to result:inout [Choice]) {
+                             englishGuess:String? = nil, to result:inout [Choice]) {
         let user = options.privateMode ? nil : db
-        var hits = spell.corrections(raw,original:segments,user:user,professional:options.professional ? domains:[:])
-        if hits.isEmpty, let single = spell.singleRepair(raw,user:user),
+        var hits = spell.corrections(raw,original:segments,user:user,professional:options.professional ? domains:[:],
+                                    englishGuess:englishGuess)
+        if englishGuess == nil || hits.contains(where: \.adjacentExtra),
+           let base = result.first(where:{ $0.origin == .base && $0.index == 0 }),
+           let phrase = spell.abbreviatedRepair(segments,base:base.text) {
+            hits.insert(phrase,at:0)
+        }
+        if hits.isEmpty, englishGuess == nil, let single = spell.singleRepair(raw,user:user),
            let word = ZCChoices(single.key,0,1).first, word.count == 1, word.allSatisfy(\.isHan) {
             hits.append(SpellingFix(word:word,start:0,syllables:[single.key],display:raw,priority:single.score))
         }
@@ -462,13 +474,26 @@ final class Ranker {
         candidates.sort { $0.score > $1.score }
         guard let winner = candidates.first else { return }
         let runner = candidates.dropFirst().first { $0.text != winner.text }?.score ?? 0
-        let protected = first.origin == .learned && first.score >= 138 || first.origin == .expression ||
+        var protected = first.origin == .learned && first.score >= 138 || first.origin == .expression ||
                         first.origin == .context && (first.score > 160 || winner.fix.fallback)
+        // A single initial can be intentional, as in "t yi jing" (他已经).
+        // Keep a dictionary-backed full phrase ahead of the shorter repair.
+        if winner.fix.adjacentExtra, segments.count > winner.fix.syllables.count,
+           first.origin == .base || englishGuess != nil,
+           let i = result.firstIndex(where:{ $0.origin == .base && $0.index == 0 }),
+           result[i].text.count == segments.count {
+            let word = result[i].text, spelling = Spelling(word)
+            if spelling.short == String(segments.compactMap(\.first)),
+               spell.readings(spelling.full).contains(where:{ $0.word == word && $0.weight >= 10000 }) {
+                if i > 0 { result.insert(result.remove(at:i),at:0) }
+                protected = true
+            }
+        }
         let whole = winner.fix.word.count == winner.text.count
         let incomplete = segments.count < winner.fix.syllables.count && first.text.count < winner.text.count &&
             !candidates.contains { $0.text == first.text }
         let confident = !protected && (incomplete ? winner.score >= 101 :
-            winner.score >= 105 && winner.score-runner >= (whole ? 1.25 : 2))
+            winner.score >= 105 && (englishGuess != nil || winner.score-runner >= (whole ? 1.25 : 2)))
         let same = first.text == winner.text
         guard same || winner.score >= 99 else { return }
         // Never teach Rime's implicit repair as a shortcut for the mistyped keys.
@@ -490,6 +515,15 @@ final class Ranker {
         let choice = Choice(text:winner.text,origin:.correction,score:winner.score,correctedCode:winner.fix.correct)
         result.insert(choice,at:position)
         if position == 0 { preedit = winner.fix.display }
+        // Either of two adjacent letters can be the unintended one. Keep
+        // both readings selectable and learn the spelling actually chosen.
+        if winner.fix.abbreviated || (winner.fix.adjacentExtra && segments.count > winner.fix.syllables.count) {
+            var shown = Set(result.map(\.text))
+            let alternatives = candidates.dropFirst().filter {
+                ($0.fix.adjacentExtra || $0.fix.abbreviated) && $0.score >= 99 && shown.insert($0.text).inserted
+            }.map { Choice(text:$0.text,origin:.correction,score:$0.score,correctedCode:$0.fix.correct) }
+            result.insert(contentsOf:alternatives,at:position+1)
+        }
         if position == 0 && segments.count < winner.fix.syllables.count {
             // Keep alternative whole words selectable even when the original
             // decoder only offered a single character for the first syllable.

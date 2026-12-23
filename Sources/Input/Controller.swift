@@ -40,7 +40,7 @@ final class EigenTypeInputController: IMKInputController {
     private var commitEnd: Int?
     private var nearby = Surroundings()
     private var filter: Filter = .normal
-    private var lastConversion: (text:String, parts:[Piece], time:TimeInterval)?
+    private var lastConversion: (text:String, keys:String, time:TimeInterval)?
     private var precedingWord = ""
     private var previous: String { confirmed.last?.text ?? precedingWord }
     private func readSystemShortcuts() {
@@ -162,9 +162,8 @@ final class EigenTypeInputController: IMKInputController {
         candidates = choices
         drawPanel()
     }
-    private func restoreConversion(all:Bool) -> Bool {
-        guard let last = lastConversion, let final = last.parts.last,
-              all || final.text.contains(where: \.isHan),
+    private func restoreConversion() -> Bool {
+        guard let last = lastConversion,
               ProcessInfo.processInfo.systemUptime-last.time < SentenceDraft.reconversionWindow,
               let target = client() else { return false }
         let selection = target.selectedRange()
@@ -174,16 +173,19 @@ final class EigenTypeInputController: IMKInputController {
         let range = NSRange(location:selection.location-count,length:count)
         guard ZCMatchesText(target,range,last.text) else { return false }
         lastConversion = nil
-        // Plain Delete undoes the last selection. Shift-Delete reopens all parts.
-        confirmed = all ? [] : Array(last.parts.dropLast())
-        raw = all ? last.parts.map(\.code).joined() : final.code
+        raw = last.keys
         caret = raw.count
-        undoSegmentFirst = !confirmed.isEmpty
+        readContext(replacing:range)
+        refresh(replacement:range)
+        // Some editors append the marked text even when given a replacement
+        // range. Discard only that extra composition and keep the original.
+        if markedStart != range.location && ZCMatchesText(target,range,last.text) {
+            cancel()
+            return true
+        }
         sentence.erase(last.text.count)
         for _ in last.text { learner.erased() }
-        readContext(replacing:range)
         commitEnd = nil
-        refresh(replacement:range)
         return true
     }
     private func drawPanel(mark:Bool = false,replacement:NSRange? = nil) {
@@ -267,7 +269,7 @@ final class EigenTypeInputController: IMKInputController {
         reset()
         write(text)
         if !literal && learning && !ranker.options.privateMode && keys != text {
-            lastConversion = (text,parts,ProcessInfo.processInfo.systemUptime)
+            lastConversion = (text,keys,ProcessInfo.processInfo.systemUptime)
         }
         if learning {
             let knownEnglish = ranker.english[text.lowercased()]?.lowercased() == text.lowercased()
@@ -391,9 +393,10 @@ final class EigenTypeInputController: IMKInputController {
         if ranker.options.shiftSwitch && shiftTap.handle(event) { toggleRoman() }
         guard event.type == .keyDown else { return false }
         let modifiers = flags.intersection([.command,.option,.control,.shift])
-        if key == 51, !composing, !Self.romanMode, !flags.contains(.capsLock), !event.isARepeat,
-           modifiers == [.shift] || (modifiers.isEmpty && ranker.options.restoreOnDelete),
-           restoreConversion(all:modifiers == [.shift]) { return true }
+        // After commit, plain Delete belongs to the editor. Only an explicit
+        // Shift-Delete can turn committed text back into marked pinyin.
+        if key == 51, modifiers == [.shift], !composing, !Self.romanMode,
+           !flags.contains(.capsLock), !event.isARepeat, restoreConversion() { return true }
         lastConversion = nil
         if composing && (key == 123 || key == 124) && modifiers == [.option] {
             undoSegmentFirst = false

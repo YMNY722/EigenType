@@ -42,6 +42,8 @@ struct SpellingFix {
     let display:String
     let priority:Double
     var fallback = false
+    var adjacentExtra = false
+    var abbreviated = false
     var correct:String { syllables.joined() }
 }
 
@@ -49,6 +51,8 @@ final class SpellingAid {
     private var db:OpaquePointer?
     private var syllables = Set<String>()
     private var variants = [String:[(String,Int)]]()
+    // Tools/phonetics.py tags insertion of a neighboring key with cost 13.
+    private static let neighborInsertion = 13
     private let copy = unsafeBitCast(-1,to:sqlite3_destructor_type.self)
     private struct Edit {
         let parts:[String]
@@ -291,12 +295,36 @@ final class SpellingAid {
         return best
     }
 
+    // A leading initial may be intentional. Keep the decoder's first character
+    // when a very common phrase supports a stray nasal ending and medial vowel.
+    func abbreviatedRepair(_ parts:[String], base:String) -> SpellingFix? {
+        guard parts.count == 3, parts[0].count == 1, !syllables.contains(parts[0]),
+              parts[1].hasSuffix("ng"), parts[2].count >= 3,
+              base.count == 3, let first = base.first, first.isHan else { return nil }
+        let head = Spelling(String(first)).full, middle = String(parts[1].dropLast(2))
+        guard head.hasPrefix(parts[0]), syllables.contains(middle), syllables.contains(parts[2]) else { return nil }
+        var endings = [parts[2]]
+        for i in parts[2].indices.dropFirst().dropLast() where "aeiouv".contains(parts[2][i]) {
+            var shorter = parts[2]
+            shorter.remove(at:i)
+            if syllables.contains(shorter) { endings.append(shorter) }
+        }
+        let keys = endings.map { head + middle + $0 }
+        let rows = query("SELECT code,word,weight FROM sound WHERE code IN (\(marks(keys.count))) AND weight>=100000 ORDER BY weight DESC",keys:keys)
+        guard let hit = rows.first(where:{ $0.word.count == 3 && $0.word.first == first }),
+              let i = keys.firstIndex(of:hit.code) else { return nil }
+        return SpellingFix(word:hit.word,start:0,syllables:[head,middle,endings[i]],
+                           display:parts.joined(separator:" "),priority:110,abbreviated:true)
+    }
+
     // Each hypothesis changes one syllable, with a valid reading on BOTH
     // sides. Look up all overlapping words in batches, never one query or a
     // full sentence decode per possible segmentation.
     func corrections(_ raw:String, original:[String], user:Lexicon?,
-                     professional:[String:[Choice]]) -> [SpellingFix] {
+                     professional:[String:[Choice]], englishGuess:String? = nil) -> [SpellingFix] {
         guard (4...96).contains(raw.count) else { return [] }
+        if let token = englishGuess,
+           variants[token]?.contains(where:{ $0.1 == Self.neighborInsertion }) != true { return [] }
         // Rime can return the whole input as one unparsed chunk (or no
         // preedit). Reconstruct syllable boundaries from the original keys.
         let original = original.isEmpty ? [raw] : original
@@ -321,6 +349,10 @@ final class SpellingAid {
         }
         var spans = [String:[(Edit,Int)]]()
         for (key,change) in edits {
+            // Reconsider an automatic English split only when removing a
+            // neighboring key repairs that entire token, not the Chinese side.
+            if let token = englishGuess,
+               change.typed != token || change.penalty != Self.neighborInsertion { continue }
             let n = change.parts.count, pos = change.position
             guard !invalid.isEmpty || original.count > n else { continue }
             let offset = change.parts.prefix(pos).reduce(0) { $0 + $1.count }
@@ -363,12 +395,19 @@ final class SpellingAid {
                     let familiar = uses >= 2
                     let quality = min(7,max(0,log10(Double(entry.weight))-2)*2)
                     var priority = 107 + quality - Double(change.penalty)*0.47
+                    let adjacent = change.penalty == Self.neighborInsertion
+                    // If either initial can be removed, slightly prefer the
+                    // one typed first. Context and learned choices can override.
+                    if adjacent && change.typed.first == change.parts[change.position].first &&
+                        variants[change.typed]?.contains(where:{
+                            $0.1 == Self.neighborInsertion && $0.0.first != change.typed.first
+                        }) == true { priority += 3 }
                     if local { priority += Double(min(3,length-2))*3 - 2 }
                     // When syllables merged, a complete dictionary phrase is
                     // stronger evidence than an isolated two-character match.
-                    if collapsed && !local && original.count < change.parts.count {
-                        if length >= 4 { priority += 6 }
-                        else { priority += max(0,quality-4) }
+                    if collapsed && original.count < change.parts.count {
+                        if local && adjacent { priority += 3 }
+                        if !local { priority += length >= 4 ? 6 : max(0,quality-4) }
                     }
                     if personal[entry.code] == entry.word { priority += 5 }
                     if familiar { priority += min(6,2+Double(uses)) }
@@ -376,17 +415,17 @@ final class SpellingAid {
                     // Preserve genuine initials, including a trailing initial.
                     if partial && !familiar {
                         let rejoins = original.count > change.parts.count
-                        if length == 2 && !rejoins { continue }
+                        if length == 2 && !rejoins && !(adjacent && collapsed) { continue }
                         if original.count == change.parts.count ||
-                            (length == 2 && (edgeInitial || change.typed.count < 3 || change.penalty >= 16)) {
+                            (length == 2 && (edgeInitial && !adjacent || change.typed.count < 3 || change.penalty >= 16)) {
                             priority = min(98,priority)
                         }
                     }
                     if local && length == 2 && entry.weight < 1000 && !familiar { priority -= 7 }
                     guard priority >= 96 else { continue }
-                    let reserve = !familiar && ((change.penalty >= 16 && local) || (partial && length == 2))
+                    let reserve = !familiar && ((change.penalty >= 16 && local) || (partial && length == 2 && !adjacent))
                     let hit = SpellingFix(word:entry.word,start:start,syllables:change.parts,
-                                          display:change.display,priority:priority,fallback:reserve)
+                                          display:change.display,priority:priority,fallback:reserve,adjacentExtra:adjacent)
                     if reserve { fallback.append(hit) } else { hits.append(hit) }
                 }
             }

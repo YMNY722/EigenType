@@ -14,7 +14,7 @@ enum Location {
     static let center = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Applications/EigenType.app", isDirectory: true)
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.8.2"
+    static let build = "1.8.3"
 }
 
 extension Character {
@@ -83,7 +83,6 @@ struct Options {
     var punctuation = true
     var english = true
     var shiftSwitch = true
-    var restoreOnDelete = true
     var replacements = true
     var emoji = true
 }
@@ -213,7 +212,7 @@ final class Lexicon {
                        correction: values["correction"] ?? true, contextual: values["contextual"] ?? true,
                        professional: values["professional"] ?? true, privateMode: values["privateMode"] ?? false,
                        punctuation: values["punctuation"] ?? true, english: values["english"] ?? true,
-                       shiftSwitch: values["shiftSwitch"] ?? true, restoreOnDelete: values["restoreOnDelete"] ?? true,
+                       shiftSwitch: values["shiftSwitch"] ?? true,
                        replacements: values["replacements"] ?? true,
                        emoji: values["emoji"] ?? true)
     }
