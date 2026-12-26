@@ -13,6 +13,7 @@ let server = IMKServer(name:Bundle.main.object(forInfoDictionaryKey:"InputMethod
                        bundleIdentifier:Bundle.main.bundleIdentifier!)
 let notifications = DistributedNotificationCenter.default()
 let refreshed = notifications.addObserver(forName:Location.changed,object:nil,queue:.main) { _ in
+    lexicon.invalidateLinks()
     ranker.options = lexicon.options()
     EigenTypeInputController.active?.settingsChanged()
 }

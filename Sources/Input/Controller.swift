@@ -5,13 +5,22 @@ import InputMethodKit
 // Any intervening key or other modifier cancels the tap.
 struct ShiftTap {
     private var down:TimeInterval?
+    private var held = false
     mutating func handle(_ event:NSEvent) -> Bool {
-        let start = down
-        down = nil
-        guard event.type == .flagsChanged, [0,56,60].contains(event.keyCode) else { return false }
+        guard event.type == .flagsChanged else {
+            down = nil // Shift was used with a key. Do not re-arm until release.
+            return false
+        }
         let flags = event.modifierFlags.intersection([.shift,.option,.control,.command,.capsLock,.function])
-        if flags == .shift && start == nil { down = event.timestamp }
-        guard flags.isEmpty, let start else { return false }
+        let shiftEvent = [0,56,60,UInt16.max].contains(event.keyCode)
+        if flags.contains(.shift) {
+            if flags != .shift || !shiftEvent { down = nil }
+            else if !held { down = event.timestamp }
+            held = true
+            return false
+        }
+        defer { held = false; down = nil }
+        guard flags.isEmpty, shiftEvent, let start = down else { return false }
         return (0...0.5).contains(event.timestamp - start)
     }
 }
@@ -19,7 +28,7 @@ struct ShiftTap {
 @objc(EigenTypeInputController)
 final class EigenTypeInputController: IMKInputController {
     static weak var active: EigenTypeInputController?
-    private static var romanMode = false
+    private var romanMode = false
     private lazy var learner = Learning(lexicon,identifyMistake:ranker.spell.mistake)
     private lazy var sentence = SentenceDraft(lexicon)
     private var raw = ""
@@ -65,13 +74,18 @@ final class EigenTypeInputController: IMKInputController {
     }
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
+        // IMK may activate the same client twice while a modifier is down.
+        // A new input session must always be able to return to Chinese.
+        if Self.active !== self {
+            romanMode = false
+            shiftTap = ShiftTap()
+        }
         Self.active = self
         lastConversion = nil
         commitEnd = nil
         ranker.resetContext()
         ranker.options = lexicon.options()
         readSystemShortcuts()
-        shiftTap = ShiftTap()
         decimal = false
         learner.boundary()
     }
@@ -82,10 +96,14 @@ final class EigenTypeInputController: IMKInputController {
         if Self.active === self { Self.active = nil; ranker.replacements.removeAll() }
         lastConversion = nil
         learner.boundary()
+        romanMode = false
         shiftTap = ShiftTap()
         super.deactivateServer(sender)
     }
     override func inputControllerWillClose() {
+        if Self.active === self { Self.active = nil }
+        romanMode = false
+        shiftTap = ShiftTap()
         sentence.end()
         CandidatePanel.shared.dismiss(self)
         super.inputControllerWillClose()
@@ -364,6 +382,7 @@ final class EigenTypeInputController: IMKInputController {
         return true
     }
     func settingsChanged() {
+        if !ranker.options.shiftSwitch { romanMode = false }
         shiftTap = ShiftTap()
         editedFrom = nil
         nearby = Surroundings()
@@ -381,9 +400,10 @@ final class EigenTypeInputController: IMKInputController {
         lastConversion = nil
         commitEnd = nil
         decimal = false
-        Self.romanMode.toggle()
+        romanMode.toggle()
         learner.boundary()
-        ModeIndicator.show(Self.romanMode ? "英":"中",at:client())
+        let hint = ranker.options.shiftSwitch ? "英文 · 轻按 Shift 切回中文" : "英文"
+        ModeIndicator.show(romanMode ? hint : "中文",at:client())
     }
 
     override func handle(_ event:NSEvent!, client sender:Any!) -> Bool {
@@ -395,7 +415,7 @@ final class EigenTypeInputController: IMKInputController {
         let modifiers = flags.intersection([.command,.option,.control,.shift])
         // After commit, plain Delete belongs to the editor. Only an explicit
         // Shift-Delete can turn committed text back into marked pinyin.
-        if key == 51, modifiers == [.shift], !composing, !Self.romanMode,
+        if key == 51, modifiers == [.shift], !composing, !romanMode,
            !flags.contains(.capsLock), !event.isARepeat, restoreConversion() { return true }
         lastConversion = nil
         if composing && (key == 123 || key == 124) && modifiers == [.option] {
@@ -410,7 +430,7 @@ final class EigenTypeInputController: IMKInputController {
             applyFilter(previous == 4 ? .normal : .tone(previous + 1))
             return true
         }
-        if !Self.romanMode && modifiers == [.option,.shift] && key == 4 {
+        if !romanMode && modifiers == [.option,.shift] && key == 4 {
             lexicon.set("punctuation",!ranker.options.punctuation)
             ranker.options = lexicon.options()
             DistributedNotificationCenter.default().postNotificationName(Location.changed,object:nil,userInfo:nil,deliverImmediately:true)
@@ -425,7 +445,7 @@ final class EigenTypeInputController: IMKInputController {
             if !composing { sentence.end(); learner.boundary() }
             return false
         }
-        if Self.romanMode || flags.contains(.capsLock) {
+        if romanMode || flags.contains(.capsLock) {
             if composing { literal() }
             sentence.end()
             return false
@@ -513,7 +533,7 @@ final class EigenTypeInputController: IMKInputController {
         let priv = m.addItem(withTitle:"隐私模式",action:#selector(togglePrivacy(_:)),keyEquivalent:"")
         priv.state = ranker.options.privateMode ? .on : .off
         m.addItem(.separator())
-        m.addItem(withTitle: Self.romanMode ? "切换到中文" : "切换到英文",action:#selector(mode(_:)),keyEquivalent:"")
+        m.addItem(withTitle: (Self.active ?? self).romanMode ? "切换到中文" : "切换到英文",action:#selector(mode(_:)),keyEquivalent:"")
         m.addItem(withTitle:"切回苹果简体拼音",action:#selector(useApple(_:)),keyEquivalent:"")
         return m
     }
@@ -545,7 +565,7 @@ final class EigenTypeInputController: IMKInputController {
         ranker.options = lexicon.options(); settingsChanged()
         DistributedNotificationCenter.default().postNotificationName(Location.changed,object:nil,userInfo:nil,deliverImmediately:true)
     }
-    @objc func mode(_ sender:Any?) { toggleRoman() }
+    @objc func mode(_ sender:Any?) { (Self.active ?? self).toggleRoman() }
 }
 
 enum ModeIndicator {

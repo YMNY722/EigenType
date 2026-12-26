@@ -16,6 +16,8 @@ enum SectionID: String, CaseIterable, Identifiable {
 
 @MainActor final class Center: ObservableObject {
     let db = Lexicon()
+    private let backups = MemoryBackups()
+    @Published var snapshots = [MemoryBackups.Snapshot]()
     @Published var section: SectionID = .general
     @Published var status: Installer.Status = .missing
     @Published var options = Options()
@@ -71,7 +73,7 @@ enum SectionID: String, CaseIterable, Identifiable {
         case .selected: return "正在使用"
         }
     }
-    private var needsUpdate: Bool {
+    var needsUpdate: Bool {
         guard installed, let info = NSDictionary(contentsOf:Location.input.appendingPathComponent("Contents/Info.plist")),
               info["CFBundleIdentifier"] as? String == Installer.bundle,
               let present = info["CFBundleVersion"] as? String,
@@ -91,6 +93,10 @@ enum SectionID: String, CaseIterable, Identifiable {
     func refresh() {
         status = Installer.status()
         options = db.options()
+        if section == .help {
+            do { snapshots = try backups.snapshots() }
+            catch { self.error = error.localizedDescription }
+        }
         if options.privateMode && !passage.isEmpty { passage = "" }
         if let reason = db.error { error = reason }
         reload()
@@ -104,6 +110,28 @@ enum SectionID: String, CaseIterable, Identifiable {
         DistributedNotificationCenter.default().postNotificationName(Location.changed,
             object:nil, userInfo:nil, deliverImmediately:true)
         reload()
+    }
+    func recover(_ snapshot:MemoryBackups.Snapshot) {
+        do {
+            let changes = try backups.recover(snapshot)
+            if changes > 0 {
+                db.invalidateLinks()
+                refresh()
+                notify()
+            }
+            notice = changes > 0 ? "已补回缺失的记忆，当前词条和设置已保留。" : "没有需要补回的记忆。"
+        } catch { self.error = "未能补回记忆。\n" + error.localizedDescription }
+    }
+    func deleteBackups(clearMemory:Bool = false) {
+        do {
+            try backups.removeAll()
+            snapshots.removeAll()
+            if clearMemory {
+                guard db.clear() else { error = db.error ?? "个人词库正在使用，请稍后再试。"; return }
+                notify()
+            }
+            notice = clearMemory ? "已清空记忆和升级备份。" : "已删除升级备份，当前记忆已保留。"
+        } catch { self.error = error.localizedDescription }
     }
     func bind(_ key:String, _ path: WritableKeyPath<Options,Bool>) -> Binding<Bool> {
         Binding(get:{ self.options[keyPath:path] },set:{ on in
@@ -125,7 +153,9 @@ enum SectionID: String, CaseIterable, Identifiable {
                     guard let archive = Bundle.main.url(forResource:"Input",withExtension:"zip") else {
                         throw Installer.Issue("安装包缺少输入法文件。")
                     }
-                    try Installer.install(archive,copyCenter:true)
+                    if try Installer.install(archive,copyCenter:true) {
+                        self.notice = "个人词库和设置已保留。可在「使用帮助」中查看本机升级备份。"
+                    }
                 } else { try Installer.enable() }
             } catch { self.error = error.localizedDescription }
             DispatchQueue.main.asyncAfter(deadline:.now()+0.8) {

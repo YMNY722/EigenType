@@ -130,6 +130,8 @@ struct HelpView: View {
     @EnvironmentObject var center: Center
     @State var clear = false
     @State var remove = false
+    @State private var restoring: MemoryBackups.Snapshot?
+    @State private var deletingBackups = false
     private let keys = [
         ("↓","展开候选。再按一次，移到下一行"),
         ("← / →","上一个或下一个候选，单行和展开状态均可用，跨页连续移动"),
@@ -181,6 +183,38 @@ struct HelpView: View {
                         Button("使用苹果简体拼音") { if !AppleInput.selectPinyin() { Installer.keyboard() } }
                     }.padding(.vertical,11)
                 }
+                Text("升级备份").font(.headline)
+                Card {
+                    HStack {
+                        Text("更新前自动备份词库、输入习惯和设置。仅在这台 Mac 上保留最近三份。")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        Spacer()
+                        if !center.snapshots.isEmpty {
+                            Button("删除备份…",role:.destructive) { deletingBackups = true }
+                        }
+                    }.padding(.vertical,11)
+                    ForEach(center.snapshots) { snapshot in
+                        Divider()
+                        HStack {
+                            Text("更新到 \(snapshot.version) 前")
+                            Text(snapshot.date.formatted(date:.numeric,time:.shortened))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("补回缺失项…") { restoring = snapshot }
+                        }.padding(.vertical,9)
+                    }
+                }
+                .alert("补回缺失的记忆？",isPresented:Binding(get:{ restoring != nil },
+                    set:{ if !$0 { restoring = nil } }),presenting:restoring) { snapshot in
+                    Button("取消",role:.cancel) { }
+                    Button("补回缺失项") { center.recover(snapshot) }
+                } message: { _ in
+                    Text("保留现有词条和设置。备份后主动忘记的词也可能重新出现。")
+                }
+                .alert("删除全部升级备份？",isPresented:$deletingBackups) {
+                    Button("取消",role:.cancel) { }
+                    Button("删除备份",role:.destructive) { center.deleteBackups() }
+                } message: { Text("当前词库和设置会保留。删除的备份无法恢复。") }
                 Text("管理输入法").font(.headline)
                 Card {
                     HStack {
@@ -205,8 +239,8 @@ struct HelpView: View {
         }
         .alert("清空个人词库？",isPresented:$clear) {
             Button("取消",role:.cancel) { }
-            Button("清空",role:.destructive) { center.db.clear(); center.notify() }
-        } message: { Text("会删除所有手动词条、自动术语、选词记忆和误键习惯，此操作无法撤销。") }
+            Button("清空",role:.destructive) { center.deleteBackups(clearMemory:true) }
+        } message: { Text("会删除所有手动词条、自动术语、选词记忆、误键习惯和本机升级备份。此操作无法撤销。") }
         .alert("移除 EigenType？",isPresented:$remove) {
             Button("取消",role:.cancel) { }
             Button("移除",role:.destructive) {

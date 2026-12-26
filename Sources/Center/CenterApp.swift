@@ -162,7 +162,9 @@ struct GeneralView: View {
                         Spacer()
                         if !sample.isEmpty { Button("清空") { sample = "" }.buttonStyle(.link) }
                     }
-                    Text(center.ready ? "按 ← → 切换候选，↓ 展开，空格确认。分开选过的词，下次可以连起来打。" : "安装后，在屏幕右上角的输入法菜单中选择「EigenType」。")
+                    Text(center.needsUpdate
+                         ? "先切换到 ABC 或苹果拼音，再点「更新到 \(Location.build)」。会自动备份并保留本机词库和设置，无需卸载。"
+                         : center.ready ? "按 ← → 切换候选，↓ 展开，空格确认。分开选过的词，下次可以连起来打。" : "安装后，在屏幕右上角的输入法菜单中选择「EigenType」。")
                         .font(.system(size:12.5)).foregroundStyle(.secondary)
                     TextField("在这里试打，空格确认选词",text:$sample)
                         .textFieldStyle(.plain).font(.system(size:16)).padding(12)
@@ -193,7 +195,7 @@ struct GeneralView: View {
                 }
                 Text("键盘").font(.headline).padding(.top,1)
                 Card {
-                    SettingRow("轻按 Shift 切换中英文","打到一半轻按 Shift，按原样输入剩余字母并切到英文。再按一次切回中文。",center.bind("shiftSwitch",\.shiftSwitch))
+                    SettingRow("轻按 Shift 切换中英文","轻按 Shift 原样输出剩余字母并切换中英文。重新选择 EigenType 时回到中文。",center.bind("shiftSwitch",\.shiftSwitch))
                     Divider()
                     SettingRow("中文标点","",center.bind("punctuation",\.punctuation))
                     Divider()

@@ -123,14 +123,14 @@ final class SpellingAid {
 
     // Compare only the joins changed by the substitution. A word's own
     // frequency says nothing about whether it fits its neighbors.
-    func breaksPhrase(_ original:String, replacingWith word:String, left:String, right:String) -> Bool {
+    func breaksPhrase(_ original:String, replacingWith word:String, left:String, right:String, threshold:Int = 100) -> Bool {
         let old = boundaryGrams(left,original) + boundaryGrams(original,right)
         let new = boundaryGrams(left,word) + boundaryGrams(word,right)
         let keys = Array(Set(old + new))
         let rows = query("SELECT gram,'',gain FROM grams WHERE gram IN (\(marks(keys.count)))",keys:keys)
         let gains = Dictionary(uniqueKeysWithValues:rows.map { ($0.code,$0.weight) })
         let lost = old.reduce(0) { $0 + (gains[$1] ?? 0) } - new.reduce(0) { $0 + (gains[$1] ?? 0) }
-        return lost >= 100
+        return lost >= threshold
     }
 
     func joinSupport(_ word:String, in context:Surroundings) -> Double {
@@ -140,21 +140,86 @@ final class SpellingAid {
         return min(3,Double(grams.reduce(0) { $0 + $1.weight })/100)
     }
 
+    // Segment the whole reading again when a word may have been split across
+    // two decoder tokens. Only disjoint words may contribute frequency: e.g.
+    // 一下 and 下载 cannot both use the same 下 in 一下再发。
+    private func reconnect(_ source:[Character], syllables:[String], words:[String:[Reading]], anchored:Set<Int>) -> [Character] {
+        let count = source.count
+        var scores = Array(repeating:0.0,count:count+1)
+        var path = source.map { String($0) }
+        for end in 1...count {
+            scores[end] = scores[end-1]
+            var key = syllables[end-1]
+            for start in stride(from:end-2,through:max(0,end-4),by:-1) {
+                key = syllables[start]+key
+                let length = end-start
+                guard let rows = words[key] else { continue }
+                let old = String(source[start..<end])
+                let options = rows.filter { $0.word.count == length }
+                for row in options {
+                    var gain = log1p(Double(row.weight)/500) + 2.5*Double(length-2)
+                    if row.word != old {
+                        // Ambiguous homophones belong to the context ranker.
+                        // A word boundary alone must give a decisive lead.
+                        guard row.word == options.first?.word, row.weight >= (length == 2 ? 25000:3000),
+                              row.weight >= 2*(options.dropFirst().first?.weight ?? 0) else { continue }
+                        let changes = row.word.enumerated().compactMap { j,c in source[start+j] == c ? nil : start+j }
+                        guard anchored.isDisjoint(with:changes) else { continue }
+                        gain -= 1.85 * Double(changes.count)
+                    }
+                    if scores[start]+gain > scores[end] {
+                        scores[end] = scores[start]+gain
+                        path[end-1] = row.word
+                    }
+                }
+            }
+        }
+        var output = source, end = count
+        while end > 0 {
+            let word = path[end-1]
+            output.replaceSubrange((end-word.count)..<end,with:word)
+            end -= word.count
+        }
+        return output
+    }
+
     // Estimate the gain over a shorter history at each word boundary.
     // Keep the decoder's internal word frequencies as the prior. Only the
     // two- and three-character windows crossing the boundary add evidence.
     func languageChoice(_ source:String, syllables:[String], in context:Surroundings,
-                        exact:[Reading], singles:[String]) -> Choice? {
-        let chars = Array(source), n = chars.count
-        guard n == syllables.count, (1...18).contains(n), chars.allSatisfy(\.isHan),
+                        exact:[Reading], singles:[String], allowReconnect:Bool, fixed:Set<Int>) -> Choice? {
+        var chars = Array(source)
+        let n = chars.count
+        guard n == syllables.count, (1...24).contains(n), chars.allSatisfy(\.isHan),
               n > 2 || !context.isEmpty else { return nil }
         let left = String(context.left.suffix(2)), right = String(context.right.prefix(2))
-        var alternatives = [String:[String]]()
+        var alternatives = [String:[Reading]]()
+        var anchored = fixed
         if n > 2 {
-            // Look up all ambiguous two-syllable spans in a single query.
-            let codes = Set((1..<n).map { syllables[$0-1]+syllables[$0] })
-            let words = query("SELECT code,word,weight FROM sound WHERE code IN (\(marks(codes.count))) AND length(word)=2 AND weight>=500 ORDER BY weight DESC",keys:Array(codes))
-            for r in words { alternatives[r.code,default:[]].append(r.word) }
+            let resegment = allowReconnect && n >= 4 && exact.isEmpty
+            var codes = Set<String>()
+            for start in 0..<(n-1) {
+                var code = syllables[start]
+                for end in (start+1)..<min(n,start+(resegment ? 4:2)) {
+                    code += syllables[end]
+                    codes.insert(code)
+                }
+            }
+            let words = query("SELECT code,word,weight FROM sound WHERE code IN (\(marks(codes.count))) AND weight>=500 ORDER BY weight DESC",keys:Array(codes))
+            for r in words { alternatives[r.code,default:[]].append(r) }
+            if resegment {
+                // Do not cut an existing expression such as 待会儿, 不知道
+                // or 试点项目 into locally more frequent pairs.
+                for start in 0..<(n-2) {
+                    for end in (start+3)...min(n,start+4) {
+                        let word = String(chars[start..<end])
+                        if alternatives[syllables[start..<end].joined()]?.contains(where:{ $0.word == word }) == true {
+                            anchored.formUnion(start..<end)
+                        }
+                    }
+                }
+                chars = reconnect(chars,syllables:syllables,words:alternatives,anchored:anchored)
+            }
         }
         struct Span {
             let range:Range<Int>
@@ -177,24 +242,27 @@ final class SpellingAid {
         }
         for i in 1..<n {
             guard let options = alternatives[syllables[i-1]+syllables[i]],
-                  options.contains(String(chars[i-1...i])) else { continue }
-            add((i-1)..<(i+1),options)
+                  options.contains(where:{ $0.word == String(chars[i-1...i]) }) else { continue }
+            add((i-1)..<(i+1),options.map(\.word))
         }
-        guard !keys.isEmpty else { return nil }
+        let fallback = String(chars) != source ? Choice(text:String(chars),origin:.context,score:109) : nil
+        guard !keys.isEmpty else { return fallback }
         let rows = query("SELECT gram,'',gain FROM grams WHERE gram IN (\(marks(keys.count)))",keys:Array(keys))
         let gains = Dictionary(uniqueKeysWithValues:rows.map { ($0.code,Double($0.weight)/100) })
-        var best:Choice?
+        var changes = [(range:Range<Int>,word:String,score:Double)]()
         for span in spans {
             let scores = span.windows.map { grams in grams.reduce(0.0) { $0 + (gains[$1] ?? 0) } }
             guard let winner = scores.indices.max(by:{scores[$0]<scores[$1]}) else { continue }
+            if winner != 0 && span.words[winner].enumerated().contains(where:{ offset,c in
+                let i = span.range.lowerBound+offset
+                return anchored.contains(i) && c != chars[i]
+            }) { continue }
             let runner = scores.indices.filter{$0 != winner}.map{ scores[$0] }.max() ?? 0
             let margin = scores[winner] - runner
             // Avoid replacing a fluent phrase on the strength of one weak bigram.
             guard scores[winner] >= 1.5, margin >= (n > 2 ? 1.6 : 0.85),
                   span.windows[winner].contains(where:{ $0.count == 3 && gains[$0] != nil }) ||
                     (n <= 2 && margin >= 2.6) else { continue }
-            var output = chars
-            output.replaceSubrange(span.range,with:span.words[winner])
             // A distinctive three-character join with existing text is
             // stronger evidence than a recent pick from a different sentence.
             var joins = [String]()
@@ -202,11 +270,38 @@ final class SpellingAid {
             if span.range.upperBound == n { joins += boundaryGrams(span.words[winner],right) }
             let strongJoin = margin >= 1.5 && joins.contains { $0.count == 3 && (gains[$0] ?? 0) >= 1 }
             let score = strongJoin ? 161 + min(8,margin*2) : 109 + min(18,margin*5)
-            if score > best?.score ?? 0 {
-                best = Choice(text:String(output),origin:.context,score:score)
+            changes.append((span.range,span.words[winner],score))
+        }
+        changes.sort { $0.score > $1.score }
+        guard let best = changes.first else { return fallback }
+        var used = Set<Int>()
+        for change in changes where used.isDisjoint(with:change.range) {
+            chars.replaceSubrange(change.range,with:change.word)
+            used.formUnion(change.range)
+        }
+        return Choice(text:String(chars),origin:.context,score:best.score)
+    }
+
+    // Only expand a prefix if both readings are ordinary words with the
+    // exact same pronunciation. For 你有没有/你又没有 compare the shared
+    // subject separately from the ambiguous 有没有/又没有.
+    func alternateSentence(_ text:String, syllables:[String], prefixes:ArraySlice<String>) -> String? {
+        let chars = Array(text)
+        for prefix in prefixes {
+            let n = prefix.count
+            guard (3...7).contains(n), n < chars.count, prefix.last == chars[n-1] else { continue }
+            let differences = prefix.enumerated().filter { $0.element != chars[$0.offset] }
+            guard differences.count == 1, let offset = differences.first?.offset else { continue }
+            for start in 0...min(n-3,offset) {
+                let original = String(chars[start..<n]), other = String(prefix.dropFirst(start))
+                let words = readings(syllables[start..<n].joined())
+                guard let a = words.first(where:{ $0.word == original }),
+                      let b = words.first(where:{ $0.word == other }),
+                      min(a.weight,b.weight) >= max(1500,max(a.weight,b.weight)/10) else { continue }
+                return prefix + text.dropFirst(n)
             }
         }
-        return best
+        return nil
     }
 
     // Valid Chinese on either side of an edit or a literal English word.

@@ -138,7 +138,7 @@ final class ContextScorer {
     }
     // Each span sees the committed text AND the rest of the current conversion.
     // Match on syllable boundaries so a replacement cannot consume extra keys.
-    func resolve(_ syllables:[String], in source:String, context:Surroundings, links:PhraseLinks?) -> Choice? {
+    func resolve(_ syllables:[String], in source:String, context:Surroundings, dictionary:SpellingAid, fixed:Set<Int>, links:PhraseLinks?) -> Choice? {
         var output = Array(source)
         guard output.count == syllables.count, !output.isEmpty, output.count <= 22,
               output.allSatisfy(\.isHan) else { return nil }
@@ -152,6 +152,14 @@ final class ContextScorer {
                     let code = syllables[i..<(i+n)].joined()
                     let right = String(output.dropFirst(i+n)) + context.right
                     if let word = links.preferred(code,length:n,left:left,right:right) {
+                        let old = String(output[i..<(i+n)])
+                        // A frequent pair ending in 是 must not cut through
+                        // the following 实验. Check the opposite join too.
+                        if old != word {
+                            if !fixed.isDisjoint(with:i..<(i+n)) { continue }
+                            if dictionary.breaksPhrase(old,replacingWith:word,left:left,right:"") ||
+                               dictionary.breaksPhrase(old,replacingWith:word,left:"",right:right) { continue }
+                        }
                         output.replaceSubrange(i..<(i+n),with:word)
                         length = n; matched = true; learned = true
                         break
@@ -161,7 +169,7 @@ final class ContextScorer {
             if length == 0 {
                 length = 1
                 let right = String(output.dropFirst(i+1)) + context.right
-                if let word = Self.localReading(syllables[i],left:left,right:right) {
+                if !fixed.contains(i), let word = Self.localReading(syllables[i],left:left,right:right) {
                     output[i] = word
                     matched = true
                 }
@@ -169,7 +177,7 @@ final class ContextScorer {
             i += length
         }
         guard matched else { return nil }
-        return Choice(text:String(output),origin:learned ? .learned:.context,score:learned ? 139:130)
+        return Choice(text:String(output),origin:learned ? .learned:.context,score:learned ? 139:(output.count == 1 && !context.isEmpty ? 166:130))
     }
 
     // Directional cues for colloquial single-syllable words. A neighboring
@@ -223,7 +231,7 @@ final class ContextScorer {
             if follows(["谁来","帮我","能不能","麻烦","请你","试着","帮忙","能帮我","先来"]) &&
                 precedes(["我这个","我这款","我那个","我这套","我们这个","我们这款"]) && noun.isEmpty { return "下" }
         case "ba":
-            if right.isEmpty && follows(["建议","意见","想法","反馈","试试","看看","一下","试下","好","可以","算了"]) { return "吧" }
+            if right.isEmpty && follows(["建议","意见","想法","反馈","试试","看看","一下","试下","好","可以","算了","这样","再说","走","来","去","开会","开个会","讨论","吃饭","休息","回家","再聊","联系","开始","出发","一起","明天见"]) { return "吧" }
         default: break
         }
         return nil

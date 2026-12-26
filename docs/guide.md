@@ -4,8 +4,10 @@
 
 ## 安装与启用
 
+**已安装旧版？** 直接按[升级步骤](#更新与移除)操作，保留本机的个人词库和设置。
+
 1. 确认「关于本机」中显示的是 Apple 芯片。当前安装包面向 macOS 13 及以上版本，暂未提供 Intel 版。
-2. [下载安装包](https://github.com/YMNY722/EigenType/releases/download/v1.8.3/EigenType-1.8.3-macOS-arm64.dmg)，双击磁盘映像，打开里面的「EigenType」。
+2. [下载安装包](https://github.com/YMNY722/EigenType/releases/download/v1.8.6/EigenType-1.8.6-macOS-arm64.dmg)，双击磁盘映像，打开里面的「EigenType」。
 3. 点击 **安装到这台 Mac**。EigenType 会将设置应用和输入法安装到当前用户目录。若出现「启用输入法」，再点击一次。
 4. 在屏幕右上角的输入法菜单选择 **EigenType**，也可以在设置应用中点击「切换到 EigenType」。打开「文本编辑」或设置页的试打框，输入 `nihao` 并按空格确认。
 
@@ -24,6 +26,8 @@ EigenType 作为独立输入源与苹果简体拼音、ABC 等输入源共存。
 **先试日常词。** 全新个人词库下，`ejh` 和 `erjihe` 都能首选「耳机盒」。连打 `erjihezainali` 得到「耳机盒在哪里」，`erjiheshouji` 得到「耳机和手机」。也可以试试 `qujianma`（取件码）、`chongdianxian`（充电线）和 `huiyilianjie`（会议链接）。
 
 构建时从雾凇拼音的补充词表筛选约 91 万条三到六字词，优先保留原有词库的读法。常用生活词另行标注拼音和权重。日常词库独立于科研词库，无需开启个人学习。
+
+**全拼和简拼可以混用。** 输入 `xiaorongsy` 试试「消融实验」，或用 `daoshihouzlianxi` 输入「到时候再联系」。同一串拼音有多种合理读法时，留意第二个整句候选。例如 `niyoumeiyougaosuwo` 可选「你有没有告诉我」或「你又没有告诉我」。主动选中后，同一输入码下的排序会参考这次选择。
 
 **再让它记住你的术语。**
 
@@ -188,13 +192,23 @@ EigenType 将个人词库保存在当前用户的「资源库」下，数据库�
 - **自动清理**　开启「记住选词」且未开启隐私模式时，输入法进程启动后会在本机检查旧记忆。只筛查自动上屏过一次、没有主动选过的词。手动词条、置顶词、重复使用过的词和已恢复的项目会保留。被停用的个人记录仍保存在本机，基础词典里的同名候选仍可能出现。
 - **查看与纠正**　在「个人词库」按文字、拼音或短码搜索，可筛选自动术语、选词记忆、常用表达和手动词条。可以编辑、置顶或忘记某个词。基础词典中本来就有的词仍可能出现。
 - **导入与导出**　支持 UTF-8 纯文本，每行一个词，词和自定义短码之间用制表符分隔。导出的是词语和输入码，不包含使用频率和搭配历史。请妥善保管导出的文件。
-- **清除数据**　在「使用帮助」中点击「清空记忆」会删除个人词条、选词偏好和误键习惯，包括手动添加的词。隐私模式不会删除数据。
+- **清除数据**　在「使用帮助」中点击「清空记忆」会删除个人词条、选词偏好和误键习惯，包括手动添加的词和本机升级备份。设置与自行导出的词表会保留。隐私模式不会删除数据。
 
 ## 更新与移除
 
-**从旧版升级**　先切换到 ABC 或苹果拼音，打开新版磁盘映像中的 EigenType，点击带版本号的更新按钮，完成后切回 EigenType。已有的个人词库、置顶词和设置会继续保留。
+**在同一台 Mac、同一 macOS 用户下直接升级。** 个人记忆保存在应用之外。下载文件本身不会改动词库，升级时也不用先卸载、清空记忆或手动导出词表。
 
-先切换到其他输入源。需要重新安装时，在「使用帮助」中点击「重新安装」。如需卸载，在同一页面点击「移除输入法」。移除操作会保留设置应用和个人词库，便于以后重新安装。如果还要删除个人词条，请在移除前按需导出并清空记忆。
+1. 切换到 ABC 或苹果拼音。若旧版设置窗口正在运行，先退出设置应用。
+2. 打开[新版磁盘映像](https://github.com/YMNY722/EigenType/releases/latest)中的 EigenType，点击 **更新到 1.8.6**。
+3. 更新后切回 EigenType，试打自己的短码，或到「个人词库」搜索一个熟悉的词。
+
+**保留哪些内容？** 继续使用原来的个人词库，包括术语、简拼、自定义短码、置顶、使用次数、前后搭配、改选偏好、误键习惯和设置。新版会结合新词典与上下文重新排序，个别候选的位置可能变化。更换电脑或 macOS 用户时，个人记忆不会自动同步。
+
+**如何恢复？** 从 1.8.6 起，有个人记录或设置时，更新和重新安装会先在本机备份。备份失败会停止安装，保留旧程序。在「使用帮助 → 升级备份」选择日期，点击「补回缺失项」。现有词条和设置优先，更新后学到的内容会保留。主动忘记的旧词也可能被补回。
+
+备份位于个人词库旁的 `UpgradeBackups` 目录，保留最近三份。它们包含个人词条和习惯，请勿公开分享。单独忘记词条不会修改已有备份。如需删除旧副本，点击「删除备份」，当前词库不受影响。
+
+**移除与重装**　先切换到其他输入源，再到「使用帮助」点击「移除输入法」或「重新安装」。移除输入法会保留设置应用、词库与备份。若还要删除记忆和备份，请先点击「清空记忆」。
 
 ## 从源码构建
 
@@ -213,10 +227,10 @@ cd EigenType
 | 按键处理、拼音分段、系统输入接口 | [Controller.swift](../Sources/Input/Controller.swift) · [Bridge.m](../Sources/Input/Bridge.m) |
 | 个人词库、选词学习、相邻词连打 | [Lexicon.swift](../Sources/Core/Lexicon.swift) · [Learning.swift](../Sources/Core/Learning.swift) · [PhraseLinks.swift](../Sources/Core/PhraseLinks.swift) |
 | 句子提取、停顿触发 | [Passage.swift](../Sources/Core/Passage.swift) · [SentenceDraft.swift](../Sources/Input/SentenceDraft.swift) |
-| 候选排序、同音消歧、拼音纠错 | [Ranker.swift](../Sources/Input/Ranker.swift) · [WritingContext.swift](../Sources/Input/WritingContext.swift) · [SpellingAid.swift](../Sources/Input/SpellingAid.swift) |
+| 候选排序、同音消歧、拼音纠错 | [Ranker.swift](../Sources/Input/Ranker.swift) · [WritingContext.swift](../Sources/Input/WritingContext.swift) · [PhraseGrammar.swift](../Sources/Input/PhraseGrammar.swift) · [SpellingAid.swift](../Sources/Input/SpellingAid.swift) |
 | 候选窗与动画 | [Panel.swift](../Sources/Input/Panel.swift) · [Motion.swift](../Sources/Input/Motion.swift) |
 | 默认术语与上下文示例 | [terms.txt](../Assets/terms.txt) · [context.tsv](../Assets/context.tsv) |
-| 安装、设置和词库管理 | [Sources/Center](../Sources/Center) |
+| 安装、设置和词库管理 | [Sources/Center](../Sources/Center) · [MemoryBackups.swift](../Sources/Core/MemoryBackups.swift) |
 
 ## 反馈与贡献
 

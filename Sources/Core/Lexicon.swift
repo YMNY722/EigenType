@@ -1,20 +1,29 @@
 import Foundation
 import SQLite3
 
+struct UserLocations {
+    let root:URL
+    let input:URL
+    let center:URL
+
+    init(home:URL) {
+        root = home.appendingPathComponent("Library/Application Support/ZhiciPinyin",isDirectory:true)
+        center = home.appendingPathComponent("Applications/EigenType.app",isDirectory:true)
+        let folder = home.appendingPathComponent("Library/Input Methods",isDirectory:true)
+        let registered = folder.appendingPathComponent("ZhiciInput.app",isDirectory:true)
+        // Older releases must retain the path registered with macOS.
+        input = FileManager.default.fileExists(atPath:registered.path) ? registered
+            : folder.appendingPathComponent("EigenTypeInput.app",isDirectory:true)
+    }
+}
+
 enum Location {
-    static let root = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/ZhiciPinyin", isDirectory: true)
-    static let input: URL = {
-        let fm = FileManager.default
-        let directory = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Input Methods", isDirectory:true)
-        let registered = directory.appendingPathComponent("ZhiciInput.app", isDirectory:true)
-        // Keep an existing input source registered at its current location.
-        return fm.fileExists(atPath:registered.path) ? registered : directory.appendingPathComponent("EigenTypeInput.app", isDirectory:true)
-    }()
-    static let center = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Applications/EigenType.app", isDirectory: true)
+    static let current = UserLocations(home:FileManager.default.homeDirectoryForCurrentUser)
+    static let root = current.root
+    static let input = current.input
+    static let center = current.center
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.8.3"
+    static let build = "1.8.6"
 }
 
 extension Character {
@@ -32,14 +41,17 @@ struct Spelling {
         s.lowercased().replacingOccurrences(of: "ü", with: "v")
             .filter { $0.isRoman || ($0.isASCII && $0.isNumber) }
     }
+    static func latin(_ text:String) -> String {
+        (text.applyingTransform(.mandarinToLatin, reverse: false) ?? text)
+            .lowercased().replacingOccurrences(of: "[üǖǘǚǜ]", with: "v", options: .regularExpression)
+            .folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+    }
     init(_ text: String) {
         var long = "", initial = "", run = ""
         func flush() {
             guard let c = run.first else { return }
             if c.isHan {
-                let latin = (run.applyingTransform(.mandarinToLatin, reverse: false) ?? run)
-                    .lowercased().replacingOccurrences(of: "[üǖǘǚǜ]", with: "v", options: .regularExpression)
-                    .folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+                let latin = Self.latin(run)
                 long += Self.normalize(latin)
                 initial += latin.split(separator: " ").compactMap { $0.first }.map(String.init).joined()
             } else {
@@ -107,6 +119,7 @@ struct Match {
 /// No keystroke or sentence log. Each word has one row and a set of lookup keys.
 /// WAL allows the control panel and IMK process to use the same dictionary.
 final class Lexicon {
+    static let databaseName = "memory.sqlite3"
     private var handle: OpaquePointer?
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private(set) var error: String?
@@ -120,7 +133,7 @@ final class Lexicon {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700])
         } catch { self.error = error.localizedDescription; return }
-        if sqlite3_open(directory.appendingPathComponent("memory.sqlite3").path, &handle) != SQLITE_OK {
+        if sqlite3_open(directory.appendingPathComponent(Self.databaseName).path, &handle) != SQLITE_OK {
             self.error = "无法打开本地词库"; return
         }
         sqlite3_busy_timeout(handle, 100)
@@ -140,6 +153,7 @@ final class Lexicon {
             prev TEXT REFERENCES words(word) ON DELETE CASCADE,
             word TEXT REFERENCES words(word) ON DELETE CASCADE,
             uses INTEGER NOT NULL, PRIMARY KEY(prev,word)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS pairs_by_word ON pairs(word);
         CREATE TABLE IF NOT EXISTS recent_choices(
             code TEXT NOT NULL, cue TEXT NOT NULL, word TEXT NOT NULL REFERENCES words(word) ON DELETE CASCADE,
             updated REAL NOT NULL, PRIMARY KEY(code,cue)) WITHOUT ROWID;
@@ -325,22 +339,35 @@ final class Lexicon {
     }
 
     private var links: PhraseLinks?
-    func invalidateLinks() { links = nil }
+    private var changedLinks = Set<String>()
+    func invalidateLinks() { links = nil; changedLinks.removeAll() }
+
+    // Learning only adds or strengthens links. Refresh the affected rows
+    // together on the next lookup. Undo, deletion and edits rebuild instead.
+    private func markChanged(_ word:String) {
+        guard let links else { return }
+        if links.count >= 5256 || changedLinks.count >= 32 { invalidateLinks() }
+        else { changedLinks.insert(word) }
+    }
 
     func phraseLinks() -> PhraseLinks {
-        if let links { return links }
-        let index = PhraseLinks()
-        sql("""
+        if let links, changedLinks.isEmpty { return links }
+        let index = links ?? PhraseLinks()
+        let words = Array(changedLinks)
+        let slots = Array(repeating:"?",count:words.count).joined(separator:",")
+        let filter = words.isEmpty ? "" : "AND (p.word IN (\(slots)) OR p.prev IN (\(slots)))"
+        let ok = sql("""
             SELECT a.word,a.code,(SELECT code FROM active_aliases WHERE word=a.word AND length(code)=length(a.word) LIMIT 1),
                    b.word,b.code,(SELECT code FROM active_aliases WHERE word=b.word AND length(code)=length(b.word) LIMIT 1),
                    p.uses,min(a.updated,b.updated) AS last_used
             FROM pairs p JOIN active_words a ON p.prev=a.word JOIN active_words b ON p.word=b.word
-            WHERE p.uses>0 ORDER BY last_used DESC,p.uses DESC LIMIT 5000
-            """) { r in
+            WHERE p.uses>0 \(filter) ORDER BY last_used DESC,p.uses DESC LIMIT 5000
+            """,words + words) { r in
             index.connect(self.string(r,0),self.string(r,1),self.string(r,2),self.string(r,3),
-                          self.string(r,4),self.string(r,5),self.integer(r,6),sqlite3_column_double(r,7))
+                          self.string(r,4),self.string(r,5),self.integer(r,6),sqlite3_column_double(r,7),
+                          refreshing:!words.isEmpty)
         }
-        links = index
+        if ok { links = index; changedLinks.removeAll() }
         return index
     }
 
@@ -365,20 +392,24 @@ final class Lexicon {
 
     /// Batch the possible syllable spans in one indexed lookup. This also
     /// handles new terms the base decoder has never seen inside a sentence.
-    func inlineWords(for codes:Set<String>) -> [String:String] {
+    func inlineEntries(for codes:Set<String>, canonicalOnly:Bool) -> [String:Word] {
         guard !codes.isEmpty else { return [:] }
         let placeholders = Array(repeating:"?",count:codes.count).joined(separator:",")
-        var chosen = [String:String]()
+        var chosen = [String:Word]()
         sql("""
-            SELECT a.code,w.word FROM active_aliases a JOIN active_words w ON a.word=w.word
-            WHERE a.code IN (\(placeholders)) AND (w.kind>0 OR w.picks>0 OR w.uses>=3 OR w.pinned=1
+            SELECT w.*,a.code FROM active_aliases a JOIN active_words w ON a.word=w.word
+            WHERE a.code IN (\(placeholders)) \(canonicalOnly ? "AND w.code=a.code" : "") AND (w.kind>0 OR w.picks>0 OR w.uses>=3 OR w.pinned=1
                OR (length(w.word)>=2 AND EXISTS(SELECT 1 FROM pairs p JOIN active_words next ON next.word=p.word WHERE p.prev=w.word)))
             ORDER BY w.pinned DESC,w.picks DESC,w.uses DESC,w.updated DESC
             """,Array(codes)) { row in
-            let key = self.string(row,0)
-            if chosen[key] == nil { chosen[key] = self.string(row,1) }
+            let key = self.string(row,7)
+            if chosen[key] == nil { chosen[key] = self.word(row) }
         }
         return chosen
+    }
+
+    func inlineWords(for codes:Set<String>) -> [String:String] {
+        inlineEntries(for:codes,canonicalOnly:false).mapValues(\.text)
     }
 
     func get(_ text: String) -> Word? {
@@ -492,13 +523,13 @@ final class Lexicon {
         if let form { addKeys(text, form, code, manual: false) }
         else if code.count >= 2 { alias(code,text,2) }
         if !previous.isEmpty && previous != text && previous.count <= 8 && text.count <= 10 {
-            invalidateLinks()
             sql("""
                 INSERT INTO pairs SELECT word,?,1 FROM words WHERE word=?
                 ON CONFLICT(prev,word) DO UPDATE SET uses=uses+1
                 """, [text, previous])
         }
         guard sql("COMMIT") else { sql("ROLLBACK"); return nil }
+        markChanged(text)
         return Change(text:text,old:before,previous:previous,code:code,source:source,cue:cue,priorChoice:prior)
     }
 
@@ -529,12 +560,12 @@ final class Lexicon {
                 addKeys(f.text,form,"",manual:false)
             }
             if !f.follows.isEmpty && allowed.contains(f.follows) && f.follows != f.text {
-                invalidateLinks()
                 sql("""
                     INSERT INTO pairs SELECT word,?,1 FROM words WHERE word=?
                     ON CONFLICT(prev,word) DO UPDATE SET uses=uses+?
                     """,[f.text,f.follows,skip ? 0:1])
             }
+            markChanged(f.text)
             saved += 1
         }
         guard sql("COMMIT") else { sql("ROLLBACK"); return 0 }
@@ -542,6 +573,7 @@ final class Lexicon {
     }
 
     func add(_ text: String, code: String, pinned: Bool = true) {
+        invalidateLinks()
         let form = Spelling(text)
         let normalized = Spelling.normalize(code)
         let key = normalized.isEmpty ? form.full : normalized
@@ -557,6 +589,7 @@ final class Lexicon {
     }
 
     func pin(_ text: String, _ on: Bool) {
+        invalidateLinks()
         sql("UPDATE words SET pinned=? WHERE word=?", [on ? 1 : 0,text])
     }
     func remove(_ text: String) { invalidateLinks(); sql("DELETE FROM words WHERE word=?", [text]) }
@@ -582,10 +615,14 @@ final class Lexicon {
         sql("UPDATE spelling_habits SET uses=uses-1 WHERE typed=? AND intended=?",keys)
         sql("DELETE FROM spelling_habits WHERE typed=? AND intended=? AND uses<=0",keys)
     }
-    func clear() {
+    @discardableResult
+    func clear() -> Bool {
+        guard sql("BEGIN IMMEDIATE") else { return false }
+        guard sql("DELETE FROM spelling_habits"), sql("DELETE FROM preferences"),
+              sql("DELETE FROM words"), sql("COMMIT") else { sql("ROLLBACK"); return false }
         pendingWords.removeAll(); invalidateLinks()
-        sql("DELETE FROM spelling_habits"); sql("DELETE FROM preferences"); sql("DELETE FROM words")
         sql("PRAGMA wal_checkpoint(TRUNCATE)")
+        return true
     }
     func undo(_ change:Change) {
         invalidateLinks()

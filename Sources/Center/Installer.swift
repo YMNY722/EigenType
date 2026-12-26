@@ -51,7 +51,26 @@ enum Installer {
         guard Bundle(url:path)?.bundleIdentifier == id else { throw Issue("同名位置已有其他文件，已保留原文件。") }
     }
 
-    static func install(_ archive:URL, copyCenter: Bool = false) throws {
+    @discardableResult
+    static func install(_ archive:URL, copyCenter: Bool = false) throws -> Bool {
+        if status() == .selected { throw Issue("请先切换到 ABC 或苹果拼音，再更新 EigenType。") }
+        let source = copyCenter ? Bundle.main.bundleURL : nil
+        let saved = try installFiles(archive,center:source,at:Location.current) {
+            try stop()
+        }
+        try enable()
+        // Registration alone does not start an InputMethodKit server.
+        let launch = NSWorkspace.OpenConfiguration()
+        launch.activates = false
+        launch.addsToRecentItems = false
+        NSWorkspace.shared.openApplication(at:Location.input,configuration:launch)
+        return saved
+    }
+
+    // Keep file replacement independent of system registration. Only the
+    // two application bundles are replaced, never the live user database.
+    static func installFiles(_ archive:URL, center:URL?, at paths:UserLocations,
+                             stopPrevious:() throws -> Void) throws -> Bool {
         let fm = FileManager.default
         let temp = fm.temporaryDirectory.appendingPathComponent("EigenType-" + UUID().uuidString,isDirectory:true)
         try fm.createDirectory(at:temp,withIntermediateDirectories:true)
@@ -61,32 +80,34 @@ enum Installer {
         proc.arguments = ["-x","-k",archive.path,temp.path]
         try proc.run(); proc.waitUntilExit()
         guard proc.terminationStatus == 0 else { throw Issue("未能展开安装包。") }
-        try fm.createDirectory(at:Location.input.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try fm.createDirectory(at:paths.input.deletingLastPathComponent(),withIntermediateDirectories:true)
         let next = temp.appendingPathComponent("EigenTypeInput.app")
         try checkID(next,bundle)
-        if fm.fileExists(atPath:Location.input.path) {
-            try checkID(Location.input,bundle)
-            if status() == .selected { throw Issue("请先切换到 ABC 或其他输入法，再更新 EigenType。") }
-            stop()
+        let replacing = fm.fileExists(atPath:paths.input.path)
+        if replacing { try checkID(paths.input,bundle) }
+        var staged:URL?
+        if let center, center.standardizedFileURL != paths.center.standardizedFileURL {
+            let url = temp.appendingPathComponent("EigenType.app")
+            try checkID(center,centerID)
+            if fm.fileExists(atPath:paths.center.path) { try checkID(paths.center,centerID) }
+            try fm.copyItem(at:center,to:url)
+            staged = url
         }
-        if copyCenter && Bundle.main.bundleURL.standardizedFileURL != Location.center.standardizedFileURL {
-            let staged = temp.appendingPathComponent("EigenType.app")
-            try fm.copyItem(at:Bundle.main.bundleURL,to:staged)
-            try installCenter(staged)
+        let backups = MemoryBackups(directory:paths.root)
+        let saved:Bool
+        do {
+            saved = try backups.saveBeforeInstall() != nil
+        } catch {
+            throw Issue("升级前备份未完成，已保留原有程序和词库。\n" + error.localizedDescription)
         }
-        try replace(next,at:Location.input,id:bundle)
-        try enable()
-        // Start the replacement in the background before the next switch.
-        // Registration alone does not create an InputMethodKit server.
-        let launch = NSWorkspace.OpenConfiguration()
-        launch.activates = false
-        launch.addsToRecentItems = false
-        NSWorkspace.shared.openApplication(at:Location.input,configuration:launch)
+        if replacing { try stopPrevious() }
+        if let staged { try installCenter(staged,at:paths.center) }
+        try replace(next,at:paths.input,id:bundle)
+        if saved { try? backups.keepRecent() }
+        return saved
     }
-    static func installCenter(_ staged:URL) throws {
+    private static func installCenter(_ staged:URL,at target:URL) throws {
         let fm = FileManager.default
-        try checkID(staged,centerID)
-        let target = Location.center
         let folder = target.deletingLastPathComponent()
         try fm.createDirectory(at:folder,withIntermediateDirectories:true)
         // Upgrade only our previous settings app, matched by its bundle identity.
@@ -106,12 +127,15 @@ enum Installer {
             _ = try fm.replaceItemAt(destination,withItemAt:next,backupItemName:nil,options:.usingNewMetadataOnly)
         } else { try fm.moveItem(at:next,to:destination) }
     }
-    private static func stop() {
+    private static func stop() throws {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier:bundle)
         for proc in running { proc.terminate() }
         let deadline = Date(timeIntervalSinceNow:2)
         while running.contains(where: { !$0.isTerminated }) && Date() < deadline {
             RunLoop.main.run(until:Date(timeIntervalSinceNow:0.05))
+        }
+        if running.contains(where:{ !$0.isTerminated }) {
+            throw Issue("旧版输入法仍在运行。请先切换输入法，稍后重试。")
         }
     }
     static func uninstall() throws {
@@ -119,7 +143,7 @@ enum Installer {
         guard status() != .selected else { throw Issue("请先切换到其他输入法，再移除 EigenType。") }
         if let child = source(mode), enabled(child) { _ = TISDisableInputSource(child) }
         if let parent = source(bundle), enabled(parent) { _ = TISDisableInputSource(parent) }
-        stop()
+        try stop()
         try FileManager.default.trashItem(at:Location.input,resultingItemURL:nil)
     }
 }

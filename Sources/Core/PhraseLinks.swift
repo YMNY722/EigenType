@@ -16,6 +16,7 @@ final class PhraseLinks {
     private var starts = [Character:[String]]()
     private var following = [String:[Next]]()
     private var preceding = [String:[Next]]()
+    private(set) var count = 0
     private var byCode = [String:[String]]()
     private func add(_ word:String, _ full:String, _ short:String) {
         guard entries[word] == nil, let head = full.first else { return }
@@ -25,10 +26,17 @@ final class PhraseLinks {
         starts[head,default:[]].append(word)
         if let s = initials.first, s != head { starts[s,default:[]].append(word) }
     }
-    func connect(_ left:String, _ full:String, _ initials:String, _ right:String, _ code:String, _ short:String, _ uses:Int, _ date:Double) {
+    func connect(_ left:String, _ full:String, _ initials:String, _ right:String, _ code:String, _ short:String, _ uses:Int, _ date:Double, refreshing:Bool = false) {
         guard uses > 0, left.allSatisfy(\.isHan), right.allSatisfy(\.isHan), !full.isEmpty, !code.isEmpty else { return }
         add(left,full,initials)
         add(right,code,short)
+        if refreshing, let i = following[left]?.firstIndex(where:{ $0.word == right }),
+           let j = preceding[right]?.firstIndex(where:{ $0.word == left }) {
+            following[left]![i] = Next(word:right,uses:uses,date:date)
+            preceding[right]![j] = Next(word:left,uses:uses,date:date)
+            return
+        }
+        count += 1
         following[left,default:[]].append(Next(word:right,uses:uses,date:date))
         preceding[right,default:[]].append(Next(word:left,uses:uses,date:date))
     }

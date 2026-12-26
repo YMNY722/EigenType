@@ -40,10 +40,11 @@ final class Ranker {
     private var previousToken = ""
     private var tails: [(String,Spelling)] = []
     func endComposition() { surrounding = Surroundings(); contextual.reset() }
-    func resetContext() { endComposition(); previousToken = ""; tails.removeAll(); db.invalidateLinks() }
+    func resetContext() { endComposition(); previousToken = ""; tails.removeAll() }
     var domains: [String:[Choice]] = [:]
     var known: Set<String> = []
     var english: [String:String] = [:]
+    private let grammar = PhraseGrammar()
     var preedit = ""
     var more = false
 
@@ -130,6 +131,7 @@ final class Ranker {
         var preferenceKeys = Set<String>()
         var customKeys = Set<String>()
         var chosenMixes = Set<String>()
+        var passiveDefaults = Set<String>()
         var abbreviation = false
         if options.english, let word = english[code], code.count > 1 {
             let mixed = word.contains(where: \.isHan)
@@ -169,6 +171,9 @@ final class Ranker {
                 let frequency = min(18,log2(1+Double(w.uses))*4)
                 let deliberate = min(14,Double(w.picks)*6)
                 let familiar = hit.pairs >= 2 || (hit.pairs > 0 && (w.picks > 0 || w.kind == 2))
+                if w.kind == 0 && w.picks == 0 && !w.pinned && hit.source != 3 && !(useContext && familiar) {
+                    passiveDefaults.insert(w.text)
+                }
                 let pairBonus = useContext && familiar ? 33 + min(15,Double(hit.pairs)*5) : 0
                 let decay = exp(-days/45.0)
                 let isShort = hit.source == 0 && code.count < 4
@@ -231,8 +236,24 @@ final class Ranker {
         if useContext && chineseInput, let phrase = contextual.phrases[code] {
             pool.append(Choice(text:phrase,origin:.context,score:128))
         }
-        let syllables = preedit.split { $0 == " " || $0 == "'" }.map(String.init)
+        let syllables = preedit.split { $0 == " " || $0 == "'" }.map {
+            $0.contains("ü") ? Spelling.normalize(String($0)) : String($0)
+        }
+        let initials = Set(syllables.indices.filter { i in
+            let part = syllables[i]
+            return (part.count == 1 && !"aeo".contains(part)) || ["zh","ch","sh"].contains(part)
+        })
+        let partial = chineseInput && !spelled && !initials.isEmpty && syllables.count-initials.count >= 2 &&
+            syllables.joined() == code && english[code] == nil
+        var verified = Set<String>()
+        if partial {
+            for item in abbreviatedTerms(syllables,initials:initials,previous:previous) {
+                pool.append(item)
+                verified.insert(item.text)
+            }
+        }
         var sentence = base.first
+        var fixed = Set<Int>()
         if code.count >= 6 && code.count < 72 {
             let characters = Array(base.first ?? "")
             let aligned = characters.count == syllables.count && syllables.count >= 3 &&
@@ -250,8 +271,8 @@ final class Ranker {
             // Prefer a complete dictionary reading to guesses assembled from
             // shorter personal words. Full personal matches still compete above.
             let complete = exact.contains { $0.word == base.first }
-            let custom = options.privateMode || complete ? [:] : db.inlineWords(for:codes)
-            if aligned, let assembled = chinesePhrase(syllables,characters,custom:custom,context:context) {
+            let custom = options.privateMode || complete ? [:] : db.inlineEntries(for:codes,canonicalOnly:true)
+            if aligned, let assembled = chinesePhrase(syllables,characters,custom:custom,context:context,fixed:&fixed) {
                 pool.append(assembled)
                 sentence = assembled.text
             }
@@ -259,14 +280,50 @@ final class Ranker {
         let mixed = exact.isEmpty && (5...71).contains(raw.count) && raw.allSatisfy(\.isRoman)
             ? mixedPhrase(raw, spelled:spelled, context:context) : nil
         if let mixed { pool.append(mixed.choice) }
-        if useContext && chineseInput && spelled, let sentence,
-           let choice = spell.languageChoice(sentence,syllables:syllables,in:context,exact:exact,singles:base) {
-            pool.append(choice)
+        if useContext && chineseInput && (spelled || partial || syllables.count >= 4), var reading = sentence {
+            // Each pass sees the previous one. Independent homophones, function
+            // words and personal links must not compete as separate sentences.
+            var revision:Choice?
+            if spelled, let choice = spell.languageChoice(reading,syllables:syllables,in:context,exact:exact,
+                    singles:base,allowReconnect:sentence == base.first,fixed:fixed) {
+                reading = choice.text
+                revision = choice
+            }
+            if let choice = contextual.resolve(syllables,in:reading,context:context,dictionary:spell,fixed:fixed,
+                    links:spelled && options.sentences && syllables.count >= 2 ? db.phraseLinks() : nil) {
+                reading = choice.text
+                revision = choice
+            }
+            if spelled || partial, let choice = grammar.revise(reading,syllables:syllables,
+                    context:context,initials:initials,dictionary:spell,fixed:fixed) {
+                revision = choice
+                if partial { verified.insert(choice.text) }
+            }
+            if let revision {
+                // A legacy first choice can accumulate many passive commits.
+                // If the decoder and local context agree, keep that reading
+                // ahead of passive history without modifying the saved word.
+                if spelled && syllables.count >= 3 && revision.origin == .context &&
+                   revision.text == base.first && !passiveDefaults.isEmpty {
+                    for i in pool.indices where pool[i].origin == .learned && pool[i].score < 138 &&
+                            passiveDefaults.contains(pool[i].text) {
+                        pool[i].score = min(pool[i].score,revision.score-1)
+                    }
+                }
+                pool.append(revision)
+            }
         }
-        if useContext && chineseInput && (spelled || syllables.count >= 4), let sentence,
-           let revised = contextual.resolve(syllables,in:sentence,context:context,
-                links:spelled && options.sentences && syllables.count >= 2 ? db.phraseLinks() : nil) {
-            pool.append(revised)
+        if !verified.isEmpty, let mixed, mixed.choice.origin == .language {
+            // Do not split the last syllable of an anchored Chinese phrase
+            // to manufacture a longer English word out of the remaining keys.
+            pool.removeAll { $0.origin == .language && $0.text == mixed.choice.text && !chosenMixes.contains($0.text) }
+        }
+        if spelled && raw.contains("'") {
+            // Explicit boundaries (xi'an) take precedence over a learned
+            // single-syllable alias (xian). Keep Rime's partial conversions.
+            pool.removeAll { item in
+                item.index == nil && item.origin != .system && item.text.allSatisfy(\.isHan) && item.text.count != syllables.count
+            }
         }
         if spelled {
             // Apply the same rule to generated, memorized and contextual results.
@@ -343,10 +400,12 @@ final class Ranker {
         // selectable and an unrelated homophone boost cannot hide a repair.
         if allowRepair && options.correction && chineseInput && !abbreviation && exact.isEmpty,
            let first = result.first,
-           first.origin != .system, first.origin != .pinned, !customKeys.contains(first.text),
+           first.origin != .system, first.origin != .pinned, !customKeys.contains(first.text), !verified.contains(first.text),
            !options.professional || domains[code] == nil,
            !options.english || english[code]?.lowercased() != code {
-            if mixed == nil && (noReading || first.text.allSatisfy(\.isHan)) {
+            let strayLetter = !spelled && first.origin == .learned && passiveDefaults.contains(first.text) &&
+                first.text.contains(where:\.isHan) && first.text.filter(\.isRoman).count == 1
+            if mixed == nil && (noReading || first.text.allSatisfy(\.isHan) || strayLetter) {
                 applyRepair(raw,segments:syllables,previous:previous,context:context,to:&result)
             } else if let mixed, mixed.choice.origin == .language, first.origin == .language,
                       first.text == mixed.choice.text {
@@ -365,6 +424,15 @@ final class Ranker {
                     result.insert(Choice(text:best,origin:.correction,correctedCode:word.code),at:noReading ? 0 : 1)
                 }
             }
+        }
+        // Keep both complete readings within reach instead of making the
+        // user select a homophone and reassemble the rest of the sentence.
+        if useContext && spelled && chineseInput && syllables.count >= 4, let first = result.first,
+           first.text == base.first, first.text.count == syllables.count, first.text.allSatisfy(\.isHan),
+           let second = result.dropFirst().first, second.origin == .base, second.text.count < syllables.count,
+           let alternate = spell.alternateSentence(first.text,syllables:syllables,prefixes:base.dropFirst().prefix(4)),
+           !seen.contains(alternate) {
+            result.insert(Choice(text:alternate,origin:.context,score:98),at:1)
         }
         // Put a matching emoji on the first page without replacing the
         // default conversion or changing how much pinyin that conversion uses.
@@ -543,7 +611,7 @@ final class Ranker {
         }
     }
 
-    private func chinesePhrase(_ syllables:[String], _ characters:[Character], custom:[String:String], context:Surroundings) -> Choice? {
+    private func chinesePhrase(_ syllables:[String], _ characters:[Character], custom:[String:Word], context:Surroundings, fixed:inout Set<Int>) -> Choice? {
         // Match longest phrases first. An explicit neighboring phrase wins over
         // a word that was used often in an unrelated context.
         var output = characters
@@ -567,12 +635,26 @@ final class Ranker {
                         }
                     }
                 }
-                if next == nil, let user = custom[code], user.count == n, user.allSatisfy(\.isHan) {
+                if next == nil, let saved = custom[code], saved.text.count == n, saved.text.allSatisfy(\.isHan) {
+                    let user = saved.text
                     let original = String(characters[i..<(i+n)])
                     let after = String(characters.dropFirst(i+n).prefix(2))
-                    if user == original || !spell.breaksPhrase(original,replacingWith:user,
-                                                               left:String(output.prefix(i).suffix(2)),right:after) {
+                    let manual = saved.pinned || saved.kind == 2
+                    // Reusing 我再 alone is not a reason to change 我在看书.
+                    // Ordinary competing words need a specific neighboring
+                    // link. New terms still work without a dictionary entry.
+                    var competing = false
+                    if n <= 3 && user != original && !manual {
+                        let readings = spell.readings(code).filter { $0.weight >= 500 }
+                        let common = readings.contains { $0.word == user }
+                        let incumbent = readings.contains { $0.word == original }
+                        competing = (common && saved.kind == 0 && saved.picks == 0) ||
+                                    (incumbent && (common || n == 2 && saved.picks < 2))
+                    }
+                    if manual || user == original || (!competing && !spell.breaksPhrase(original,replacingWith:user,
+                                                               left:String(output.prefix(i).suffix(2)),right:after)) {
                         next = user
+                        if manual { fixed.formUnion(i..<(i+n)) }
                         if user != original { personal = true }
                     }
                 }
@@ -588,6 +670,34 @@ final class Ranker {
         guard output != characters else { return nil }
         if contextScore > 0 { return Choice(text:String(output),origin:.context,score:contextScore) }
         return Choice(text:String(output),origin:personal ? .learned:.domain,score:108)
+    }
+
+    // Use the initials index to find the small set of possible terms, then
+    // verify every typed syllable. A shortcut is never treated as a typo.
+    private func abbreviatedTerms(_ parts:[String], initials:Set<Int>, previous:String) -> [Choice] {
+        let key = String(parts.compactMap(\.first))
+        func matches(_ word:String) -> Bool {
+            guard word.count == parts.count, word.allSatisfy(\.isHan) else { return false }
+            let sounds = Spelling.latin(word).split(separator:" ")
+            return sounds.count == parts.count && parts.indices.allSatisfy { i in
+                initials.contains(i) ? sounds[i].hasPrefix(parts[i]) : sounds[i] == parts[i]
+            }
+        }
+        var terms = [Choice]()
+        if options.professional {
+            for term in domains[key] ?? [] where matches(term.text) {
+                terms.append(Choice(text:term.text,origin:.domain,score:114))
+            }
+        }
+        if !options.privateMode {
+            for hit in db.matches(key,previous:previous) {
+                let word = hit.word
+                guard word.kind > 0 || word.pinned || word.picks > 0 || word.uses >= 3, matches(word.text) else { continue }
+                let bonus = min(12,Double(word.uses+word.picks*2))
+                terms.append(Choice(text:word.text,origin:word.pinned ? .pinned:.learned,score:word.pinned ? 178:116+bonus))
+            }
+        }
+        return terms
     }
 
     private func isTechnicalWord(_ han:String) -> Bool {
