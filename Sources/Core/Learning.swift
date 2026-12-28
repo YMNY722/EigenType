@@ -89,6 +89,32 @@ final class Learning {
         changes.removeAll(); preferenceUndo.removeAll(); pendingAdded.removeAll()
     }
 
+    // A long message is not a vocabulary entry. Keep only a local contrast
+    // the user actively resolved, anchored by two *typed* characters. Both
+    // sides must be possible for the same keys, including mixed initials.
+    private func contrast(_ chosen:String, insteadOf other:String, keys:String) -> [Lexicon.Preference] {
+        guard chosen.count >= 6, chosen.count == other.count, chosen != other,
+              chosen.allSatisfy(\.isHan), other.allSatisfy(\.isHan) else { return [] }
+        let a = Array(chosen), b = Array(other)
+        let changed = a.indices.filter { a[$0] != b[$0] }
+        guard var start = changed.first, let last = changed.last, start >= 2, last-start < 4 else { return [] }
+        var end = last+1
+        if end == start+1 {
+            let after = String(a[end...].prefix(2))
+            if ["一下","一遍","一次","一点","一眼"].contains(after) { end += 2 }
+            else if end < a.count && !"吗了呢吧啊".contains(a[end]) { end += 1 }
+            else if start > 2 { start -= 1 }
+            else { return [] }
+        }
+        let word = String(a[start..<end]), rejected = String(b[start..<end])
+        let cue = String(a[start-2..<start])
+        let selected = Spelling(word), alternate = Spelling(rejected)
+        guard selected.short == alternate.short,
+              Spelling.accepts(keys,for:chosen), Spelling.accepts(keys,for:other) else { return [] }
+        let code = selected.full == alternate.full ? selected.full : selected.short
+        return db.prefer(word,over:rejected,previous:cue,typed:code,scoped:true)
+    }
+
     func record(_ pieces: [Piece], explicit: Bool, options: Options, isDomain: Bool = false, literal: Bool = false, left:String = "", offered:String = "", editedFrom:String? = nil) {
         var text = pieces.map(\.text).joined()
         var code = pieces.map(\.learningCode).joined()
@@ -138,6 +164,9 @@ final class Learning {
              || text.contains { "吗呢了".contains($0) } || text.hasPrefix("请"))
         if blocked || !Vocabulary.allowed(text) {
             boundary()
+            if options.sentences && options.contextual && !literal && (explicit || pieces.contains { $0.selected == true }) {
+                preferenceUndo = contrast(text,insteadOf:offered,keys:code)
+            }
             // A long sentence can teach a syllable without saving the sentence.
             if options.compounds, !literal, pieces.count > 1 { noteSegments(restricted:true) }
             if habit != nil || !changes.isEmpty || (!literal && text.allSatisfy(\.isHan)) {
@@ -186,6 +215,9 @@ final class Learning {
         note(text,code,picked:picked,term:nativeTerm || literal,following:prev,cue:deliberate ? cue : nil)
         if deliberate {
             preferenceUndo = db.prefer(text,over:rejected.isEmpty ? offered : rejected,previous:cue,typed:code)
+            if options.sentences && options.contextual {
+                preferenceUndo += contrast(text,insteadOf:rejected.isEmpty ? offered : rejected,keys:code)
+            }
         }
         if options.compounds && pieces.count > 1 {
             noteSegments(restricted:false)

@@ -23,7 +23,7 @@ enum Location {
     static let input = current.input
     static let center = current.center
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.8.6"
+    static let build = "1.8.8"
 }
 
 extension Character {
@@ -45,6 +45,27 @@ struct Spelling {
         (text.applyingTransform(.mandarinToLatin, reverse: false) ?? text)
             .lowercased().replacingOccurrences(of: "[üǖǘǚǜ]", with: "v", options: .regularExpression)
             .folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+    }
+    static func accepts(_ key:String, for word:String) -> Bool {
+        let sounds = latin(word).split(separator:" ")
+        guard sounds.count == word.count else { return false }
+        var starts: Set<String.Index> = [key.startIndex]
+        for sound in sounds {
+            var next = Set<String.Index>()
+            for offset in starts {
+                let rest = key[offset...]
+                guard rest.first == sound.first else { continue }
+                next.insert(key.index(after:offset))
+                if rest.hasPrefix(sound) { next.insert(key.index(offset,offsetBy:sound.count)) }
+                let onset = sound.prefix(2)
+                if ["zh","sh","ch"].contains(onset), rest.hasPrefix(onset) {
+                    next.insert(key.index(offset,offsetBy:2))
+                }
+            }
+            if next.isEmpty { return false }
+            starts = next
+        }
+        return starts.contains(key.endIndex)
     }
     init(_ text: String) {
         var long = "", initial = "", run = ""
@@ -97,6 +118,7 @@ struct Options {
     var shiftSwitch = true
     var replacements = true
     var emoji = true
+    var mathSymbols = true
 }
 
 struct Word: Identifiable, Hashable {
@@ -228,7 +250,8 @@ final class Lexicon {
                        punctuation: values["punctuation"] ?? true, english: values["english"] ?? true,
                        shiftSwitch: values["shiftSwitch"] ?? true,
                        replacements: values["replacements"] ?? true,
-                       emoji: values["emoji"] ?? true)
+                       emoji: values["emoji"] ?? true,
+                       mathSymbols: values["mathSymbols"] ?? true)
     }
     func set(_ name: String, _ on: Bool) {
         sql("INSERT OR REPLACE INTO options VALUES(?,?)", [name, on ? 1 : 0])
@@ -266,6 +289,7 @@ final class Lexicon {
 
     func savePreferences(_ rows:[Preference]) {
         guard !rows.isEmpty, sql("BEGIN IMMEDIATE") else { return }
+        inlineBias = nil
         for row in rows {
             let ok = row.updated == 0
                 ? sql("DELETE FROM preferences WHERE code=? AND a=? AND b=? AND cue=?",row.key)
@@ -285,18 +309,18 @@ final class Lexicon {
         if key.count >= 2 && key == a.short && key == b.short { return key }
         return a.full == b.full ? a.full : nil
     }
-    func prefer(_ chosen:String, over other:String, previous:String, typed:String = "") -> [Preference] {
+    func prefer(_ chosen:String, over other:String, previous:String, typed:String = "", scoped:Bool = false) -> [Preference] {
         guard let code = Self.comparisonKey(chosen,other,typed:typed) else { return [] }
         let cue = previous.count <= 8 && previous.allSatisfy(\.isHan) ? previous : ""
         let a = min(chosen,other), b = max(chosen,other)
         let existing = preferences(code).filter { $0.a == a && $0.b == b }
-        let rows = (cue.isEmpty ? [""] : ["",cue]).map { key in
+        let rows = (cue.isEmpty || scoped ? [cue] : ["",cue]).map { key in
             existing.first { $0.cue == key } ?? Preference(code:code,a:a,b:b,cue:key,weight:0,updated:0)
         }
         let now = Date().timeIntervalSince1970
         let direction = chosen == a ? 1.0 : -1.0
         // A context-specific correction should transfer only weakly elsewhere.
-        let features = cue.isEmpty ? [1.0] : [0.3,1.0]
+        let features = rows.count == 1 ? [1.0] : [0.3,1.0]
         let margin = zip(rows,features).reduce(0.0) { $0 + $1.0.value(at:now) * $1.1 }
         let step = 2.6 * direction / (1 + exp(direction * margin))
         let updated = zip(rows,features).map { row, feature -> Preference in
@@ -307,6 +331,27 @@ final class Lexicon {
         }
         savePreferences(updated)
         return rows
+    }
+
+    // A deliberate choice such as 下午四点 over 下午三点 should carry
+    // into longer sentences. Index short contrasts by the losing reading,
+    // so lookup only considers a choice when that reading actually occurs.
+    private var inlineBias: [String:[Preference]]?
+    func inlinePreferences() -> [String:[Preference]] {
+        if let inlineBias { return inlineBias }
+        var index = [String:[Preference]]()
+        let ok = sql("""
+            SELECT code,a,b,cue,weight,updated FROM preferences
+            WHERE length(cue)>=2 AND length(a) BETWEEN 2 AND 4 AND length(a)=length(b)
+              AND NOT EXISTS(SELECT 1 FROM hidden_memory h WHERE h.word IN (a,b) AND (h.code='' OR h.code=preferences.code))
+            ORDER BY updated DESC
+            """) { r in
+            let p = Preference(code:self.string(r,0),a:self.string(r,1),b:self.string(r,2),cue:self.string(r,3),
+                               weight:sqlite3_column_double(r,4),updated:sqlite3_column_double(r,5))
+            index[p.weight > 0 ? p.b : p.a,default:[]].append(p)
+        }
+        if ok { inlineBias = index }
+        return index
     }
 
     func neighbors(for code:String) -> [(String,String,Int)] {
@@ -340,7 +385,7 @@ final class Lexicon {
 
     private var links: PhraseLinks?
     private var changedLinks = Set<String>()
-    func invalidateLinks() { links = nil; changedLinks.removeAll() }
+    func invalidateLinks() { links = nil; changedLinks.removeAll(); inlineBias = nil }
 
     // Learning only adds or strengthens links. Refresh the affected rows
     // together on the next lookup. Undo, deletion and edits rebuild instead.

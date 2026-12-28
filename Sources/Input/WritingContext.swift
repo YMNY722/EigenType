@@ -36,6 +36,7 @@ final class ContextScorer {
         let word:String
     }
     private var hints = [String:[Cue]]()
+    private var shortcuts = [String:[Cue]]()
     private(set) var phrases = [String:String]()
     private var last = Surroundings()
     private var tokens = [(String,Int)]()
@@ -47,9 +48,12 @@ final class ContextScorer {
                 guard (2...3).contains(parts.count) else { continue }
                 let word=String(parts[1])
                 let code=parts.count == 3 ? String(parts[2]) : Spelling(word).full
+                let short = Self.shortForms(word,full:code)
                 for item in parts[0].split(separator:" ") {
                     let left=String(item)
-                    hints[code,default:[]].append(Cue(context:left,word:word))
+                    let cue = Cue(context:left,word:word)
+                    hints[code,default:[]].append(cue)
+                    for key in short { shortcuts[key,default:[]].append(cue) }
                     if left.count>=2 && left.allSatisfy(\.isHan) && word.count>=2 {
                         phrases[Spelling(left).full+code] = left+word
                     }
@@ -57,7 +61,36 @@ final class ContextScorer {
             }
         }
     }
+    // Index only the short, curated cue vocabulary. A term such as 公式
+    // can follow 数学 even if entered as gs, gshi, gsh or gongs.
+    private static func shortForms(_ word:String, full:String) -> Set<String> {
+        guard (2...5).contains(word.count), word.allSatisfy(\.isHan) else { return [] }
+        let sounds = Spelling.latin(word).split(separator:" ")
+        guard sounds.count == word.count, sounds.joined() == full else { return [] }
+        var keys:Set<String> = [""]
+        for sound in sounds {
+            var forms = [sound.prefix(1),sound]
+            let onset = sound.prefix(2)
+            if ["zh","ch","sh"].contains(onset) { forms.append(onset) }
+            keys = Set(keys.flatMap { prefix in forms.map { prefix + $0 } })
+        }
+        keys.remove(full)
+        return keys
+    }
     func reset() { last=Surroundings();tokens.removeAll() }
+
+    // xia + o can be collapsed to xiao. Only reopen the last syllable
+    // after a verb that takes 一下, leaving 相视一笑 and names intact.
+    static func finalParticle(_ parts:[String], source:String, in context:Surroundings) -> (text:String,display:String)? {
+        guard source.count == parts.count, source.allSatisfy(\.isHan),
+              parts.suffix(2).elementsEqual(["yi","xiao"]), context.right.first?.isHan != true else { return nil }
+        let stem = source.dropLast(2)
+        let left = context.left + stem
+        let verbs = ["等我","等他","等你","稍等","等","看","查","试","问","想","找","帮我","说","讲","改",
+                     "发","听","确认","检查","联系","告诉我","提醒我","注意","处理","考虑","核对","解释","回复我"]
+        guard verbs.contains(where:left.hasSuffix) else { return nil }
+        return (stem+"一下哦",(parts.dropLast()+["xia","o"]).joined(separator:" "))
+    }
 
     // "nian" can encode either one syllable or two. The difference changes
     // the number of characters, so a homophone substitution cannot resolve it.
@@ -123,12 +156,25 @@ final class ContextScorer {
         tokens=Array(found.sorted{$0.1<$1.1}.prefix(6))
         return tokens
     }
-    func hint(_ code:String, in context:Surroundings) -> (String,Double)? {
-        guard let cues=hints[code], !context.isEmpty else { return nil }
+    func hint(_ code:String, in context:Surroundings, abbreviated:Bool = false) -> (String,Double)? {
+        guard let cues = abbreviated ? shortcuts[code] : hints[code], !context.isEmpty else { return nil }
         var best:(String,Double)?
         for cue in cues {
             let directed=cue.context.count==1
-            guard let d=context.near(cue.context,both:!directed), d<=(directed ? 0:18) else { continue }
+            guard let d=context.near(cue.context,both:!directed), d<=(directed ? 0:(abbreviated ? 4:18)) else { continue }
+            if abbreviated {
+                // A distant cue such as 没有 in 有没有什么推荐的 must not
+                // turn tj into 听见. Only bridge a short grammatical link.
+                if d > 0 {
+                    let gap = context.left.suffix(d)
+                    let adjacent = context.left.dropLast(d).hasSuffix(cue.context) &&
+                        gap.allSatisfy { "的我你他她还也在再就都刚了没又".contains($0) }
+                    guard adjacent || context.right.hasPrefix(cue.context) else { continue }
+                }
+                let score = 165.0 - Double(d) + Double(min(4,cue.context.count))
+                if score > best?.1 ?? 0 { best=(cue.word,score) }
+                continue
+            }
             // A nearby topic outweighs an unrelated global pick. Distant
             // topics remain useful as suggestions, not overrides.
             let score = d <= 8 ? 170.0 - Double(d) - (directed ? 5:0) : 144.0 - Double(d)

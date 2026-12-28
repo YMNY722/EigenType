@@ -301,7 +301,7 @@ final class EigenTypeInputController: IMKInputController {
     private func choose(_ i:Int,explicit:Bool) {
         guard visible.indices.contains(i) else { return }
         if confirmed.isEmpty {
-            if let top = candidates.first, ![.pinned,.system,.completion].contains(top.origin) {
+            if let top = candidates.first, ![.pinned,.system,.completion,.symbol].contains(top.origin) {
                 initialSuggestion = top.text
             } else { initialSuggestion = "" }
         }
@@ -324,7 +324,7 @@ final class EigenTypeInputController: IMKInputController {
             refresh()
         } else {
             finish(confirmed+[piece],explicit:picked,literal:value.origin == .literal,
-                   learning:![.system,.emoji,.stroke,.radical].contains(value.origin))
+                   learning:![.system,.emoji,.symbol,.stroke,.radical].contains(value.origin))
         }
     }
     private func flush() {

@@ -205,6 +205,8 @@ struct GeneralView: View {
                         .disabled(center.options.privateMode)
                     Divider()
                     SettingRow("表情符号候选","输入 emoji 展开常用表情，接着打拼音搜索，例如 emojixiaoku。",center.bind("emoji",\.emoji))
+                    Divider()
+                    SettingRow("数学符号候选","输入 lambda 选 λ 或 Λ，回车保留英文。输入 mathpi 选 π，输入 math 后按 ↓ 浏览常用符号。",center.bind("mathSymbols",\.mathSymbols))
                 }
             }.padding(1)
         }

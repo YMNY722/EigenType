@@ -2,7 +2,7 @@ import AppKit
 import NaturalLanguage
 
 struct Choice {
-    enum Origin { case base, correction, context, language, domain, learned, pinned, expression, completion, literal, system, radical, stroke, emoji }
+    enum Origin { case base, correction, context, language, domain, learned, pinned, expression, completion, literal, system, radical, stroke, emoji, symbol }
     let text: String
     let origin: Origin
     var index: Int? = nil
@@ -22,6 +22,7 @@ struct Choice {
         case .radical: return "拆字"
         case .stroke: return "笔画"
         case .emoji: return "表情"
+        case .symbol: return "数学符号"
         default: return ""
         }
     }
@@ -45,6 +46,7 @@ final class Ranker {
     var known: Set<String> = []
     var english: [String:String] = [:]
     private let grammar = PhraseGrammar()
+    private let conversation = Conversation()
     var preedit = ""
     var more = false
 
@@ -246,6 +248,11 @@ final class Ranker {
         let partial = chineseInput && !spelled && !initials.isEmpty && syllables.count-initials.count >= 2 &&
             syllables.joined() == code && english[code] == nil
         var verified = Set<String>()
+        if useContext && chineseInput && !spelled && !initials.isEmpty && english[code] == nil,
+           let (text,score) = contextual.hint(code,in:context,abbreviated:true) {
+            pool.append(Choice(text:text,origin:.context,score:score))
+            verified.insert(text)
+        }
         if partial {
             for item in abbreviatedTerms(syllables,initials:initials,previous:previous) {
                 pool.append(item)
@@ -272,7 +279,7 @@ final class Ranker {
             // shorter personal words. Full personal matches still compete above.
             let complete = exact.contains { $0.word == base.first }
             let custom = options.privateMode || complete ? [:] : db.inlineEntries(for:codes,canonicalOnly:true)
-            if aligned, let assembled = chinesePhrase(syllables,characters,custom:custom,context:context,fixed:&fixed) {
+            if aligned, let assembled = chinesePhrase(syllables,characters,custom:custom,context:context,initials:initials,fixed:&fixed) {
                 pool.append(assembled)
                 sentence = assembled.text
             }
@@ -280,7 +287,7 @@ final class Ranker {
         let mixed = exact.isEmpty && (5...71).contains(raw.count) && raw.allSatisfy(\.isRoman)
             ? mixedPhrase(raw, spelled:spelled, context:context) : nil
         if let mixed { pool.append(mixed.choice) }
-        if useContext && chineseInput && (spelled || partial || syllables.count >= 4), var reading = sentence {
+        if options.contextual && chineseInput && (spelled || partial || syllables.count >= 4), var reading = sentence {
             // Each pass sees the previous one. Independent homophones, function
             // words and personal links must not compete as separate sentences.
             var revision:Choice?
@@ -290,7 +297,7 @@ final class Ranker {
                 revision = choice
             }
             if let choice = contextual.resolve(syllables,in:reading,context:context,dictionary:spell,fixed:fixed,
-                    links:spelled && options.sentences && syllables.count >= 2 ? db.phraseLinks() : nil) {
+                    links:useContext && spelled && options.sentences && syllables.count >= 2 ? db.phraseLinks() : nil) {
                 reading = choice.text
                 revision = choice
             }
@@ -311,6 +318,32 @@ final class Ranker {
                     }
                 }
                 pool.append(revision)
+            }
+        }
+        var shortcuts = [Conversation.Reading]()
+        if options.contextual && chineseInput && !spelled && english[code] == nil &&
+            (mixed == nil || mixed?.choice.origin == .language) {
+            shortcuts = conversation.readings(code,parts:syllables,initials:initials,source:sentence ?? "",fixed:fixed,left:context.left)
+            // Personal choices, explicit terms and stronger context have
+            // priority. Keep another complete reading near the top as well.
+            let knownTerm = options.professional && domains[code] != nil
+            var common = false
+            if let proposed = shortcuts.first, let current = base.first,
+               proposed.text != current && current.count == syllables.count && current.allSatisfy(\.isHan) {
+                let sound = Spelling(current)
+                common = spell.readings(sound.full).contains { $0.word == current && $0.weight >= 80000 }
+            }
+            for (position,reading) in shortcuts.prefix(3).enumerated() {
+                let strong = reading.complete && reading.parts.count >= 4 && initials.count >= 2
+                let priority:Double
+                if knownTerm { priority = 102 }
+                else if reading.anchored && reading.complete { priority = 145 }
+                else if common || code.count <= 3 { priority = 98 }
+                else { priority = strong ? 136 : 112 }
+                let alternate:Double = strong && !knownTerm && !common ? 102:98
+                let score = position == 0 ? priority : alternate - Double(position)/2
+                pool.append(Choice(text:reading.text,origin:.context,score:score))
+                verified.insert(reading.text)
             }
         }
         if !verified.isEmpty, let mixed, mixed.choice.origin == .language {
@@ -382,17 +415,38 @@ final class Ranker {
                 pool.append(Choice(text:"年",origin:.context,score:176))
             }
         }
-        var keyPress:(text:String,display:String)?
-        if useContext, letters.hasPrefix("nian") || letters.hasPrefix("qingnian"),
+        var boundary:(text:String,display:String)?
+        if options.contextual, letters.hasPrefix("nian") || letters.hasPrefix("qingnian") || letters.hasSuffix("yixiao"),
            let original = pool.max(by:{ $0.score < $1.score }),
            ![.system,.pinned,.literal,.completion].contains(original.origin),
            original.index.map({ ZCConsumed(letters,Int32($0)) == letters.count }) ?? true {
             let reading = mixed?.choice.text == original.text ? mixed?.display ?? preedit : preedit
-            keyPress = ContextScorer.keyPress(reading,source:original.text,in:context)
-            if let keyPress { pool.append(Choice(text:keyPress.text,origin:.context,score:171)) }
+            boundary = ContextScorer.keyPress(reading,source:original.text,in:context)
+            if boundary == nil && chineseInput && !customKeys.contains(original.text) &&
+               fixed.isDisjoint(with:syllables.indices.suffix(2)) {
+                boundary = ContextScorer.finalParticle(syllables,source:original.text,in:context)
+            }
+            if let boundary {
+                pool.append(Choice(text:boundary.text,origin:.context,score:171))
+                verified.insert(boundary.text)
+            }
         }
         var seen = Set<String>()
         var result = pool.sorted { $0.score > $1.score }.filter { seen.insert($0.text).inserted }
+        if useContext && options.sentences && chineseInput && syllables.count >= 2,
+           let first = result.first, first.score < 160, !customKeys.contains(first.text),
+           first.origin == .base || first.origin == .context || first.origin == .language,
+           first.index.map({ ZCConsumed(letters,Int32($0)) == letters.count }) ?? true {
+            let parts = shortcuts.first { $0.text == first.text }?.parts ?? syllables
+            if parts.joined() == code, let preferred = localChoice(first.text,parts:parts,left:context.left,
+                                                                  fixed:fixed,now:time) {
+                result.removeAll { $0.text == preferred }
+                result.insert(Choice(text:preferred,origin:.learned,score:158),at:0)
+                seen.insert(preferred)
+                verified.insert(preferred)
+                preedit = parts.joined(separator:" ")
+            }
+        }
         // A typo at the start may leave Rime with no candidates at all.
         let noReading = result.isEmpty
         if noReading { result = [Choice(text:raw,origin:.literal)] }
@@ -446,17 +500,50 @@ final class Ranker {
             }
         }
         if let first=result.first {
-            if let keyPress, first.text == keyPress.text {
-                preedit = keyPress.display
+            if let boundary, first.text == boundary.text {
+                preedit = boundary.display
             } else if raw == "nian" && first.text == "你按" {
                 preedit = "ni an"
             } else if let mixed, first.text == mixed.choice.text {
                 preedit = mixed.display
+            } else if let reading = shortcuts.first(where:{ $0.text == first.text }) {
+                preedit = reading.parts.joined(separator:" ")
             } else if first.text.allSatisfy({$0.isRoman || $0.isNumber}) && first.text.lowercased() == code {
                 preedit = raw
             }
         }
+        if allowRepair, chineseInput, options.mathSymbols, MathSymbols.merge(code,into:&result) {
+            preedit = raw
+            if code.hasPrefix("math") { more = false }
+        }
         return result
+    }
+    private func localChoice(_ source:String, parts:[String], left:String, fixed:Set<Int>, now:Double) -> String? {
+        let rules = db.inlinePreferences()
+        guard !rules.isEmpty, source.count == parts.count, source.allSatisfy(\.isHan) else { return nil }
+        var chars = Array(source), changed = false, i = 0
+        while i+1 < parts.count {
+            let before = String((left + String(chars[..<i])).suffix(8))
+            var count = 1
+            for n in stride(from:min(4,parts.count-i),through:2,by:-1) {
+                let range = i..<(i+n)
+                guard fixed.isDisjoint(with:range), let rows = rules[String(chars[range])] else { continue }
+                let key = parts[range].joined()
+                for p in rows where before.hasSuffix(p.cue) && abs(p.value(at:now)) >= 0.5 {
+                    let word = p.weight > 0 ? p.a : p.b
+                    // Explicitly typing san must still choose 三 after learning
+                    // that this user normally means 四 for a bare s.
+                    guard Spelling.accepts(key,for:word) else { continue }
+                    chars.replaceSubrange(range,with:word)
+                    changed = true
+                    count = n
+                    break
+                }
+                if count > 1 { break }
+            }
+            i += count
+        }
+        return changed ? String(chars) : nil
     }
     // Reuse the same decoder, context, personal vocabulary and homophone
     // ranking as a correctly typed sentence. Do not recurse into correction or
@@ -544,6 +631,15 @@ final class Ranker {
         let runner = candidates.dropFirst().first { $0.text != winner.text }?.score ?? 0
         var protected = first.origin == .learned && first.score >= 138 || first.origin == .expression ||
                         first.origin == .context && (first.score > 160 || winner.fix.fallback)
+        // The last a in hua a or xia a is a complete spoken particle.
+        // Keep the shorter repair selectable. Don't block a missing vowel
+        // inside xio -> xiao, which is not a deletion of the final o.
+        if first.text.count == segments.count, first.text.allSatisfy(\.isHan) {
+            if segments.last == "a" && first.text.last == "啊" ||
+               segments.last == "o" && first.text.last == "哦" && winner.fix.correct == raw.dropLast() {
+                protected = true
+            }
+        }
         // A single initial can be intentional, as in "t yi jing" (他已经).
         // Keep a dictionary-backed full phrase ahead of the shorter repair.
         if winner.fix.adjacentExtra, segments.count > winner.fix.syllables.count,
@@ -611,7 +707,7 @@ final class Ranker {
         }
     }
 
-    private func chinesePhrase(_ syllables:[String], _ characters:[Character], custom:[String:Word], context:Surroundings, fixed:inout Set<Int>) -> Choice? {
+    private func chinesePhrase(_ syllables:[String], _ characters:[Character], custom:[String:Word], context:Surroundings, initials:Set<Int>, fixed:inout Set<Int>) -> Choice? {
         // Match longest phrases first. An explicit neighboring phrase wins over
         // a word that was used often in an unrelated context.
         var output = characters
@@ -627,11 +723,14 @@ final class Ranker {
                 var next: String?
                 if options.contextual && !options.privateMode {
                     let nearby = Surroundings(left:before,right:String(output.dropFirst(i+n).prefix(10))+context.right)
+                    let short = !initials.isDisjoint(with:i..<(i+n))
                     if let phrase = contextual.phrases[code] { next=phrase }
-                    else if let (known,score) = contextual.hint(code,in:nearby), known.count == n {
+                    else if let (known,score) = contextual.hint(code,in:nearby,abbreviated:short), known.count == n {
                         next = known
-                        if !context.isEmpty && contextual.hint(code,in:context)?.0 == known {
+                        if !context.isEmpty && contextual.hint(code,in:context,abbreviated:short)?.0 == known {
                             contextScore = max(contextScore,score)
+                        } else if short {
+                            contextScore = max(contextScore,130)
                         }
                     }
                 }

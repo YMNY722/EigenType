@@ -18,7 +18,7 @@ final class PhraseGrammar {
 
     init() {
         var sounds: [Character:String] = ["地":"di", "得":"de", "的":"de", "了":"le", "还":"hai",
-                                          "行":"xing", "给":"gei", "说":"shuo", "长":"chang", "重":"chong"]
+                                          "行":"xing", "给":"gei", "说":"shuo", "长":"chang", "重":"chong", "哦":"o"]
         func token(_ word: Substring) -> Token {
             let chars = Array(word)
             return Token(chars:chars, sounds:chars.map { c in
@@ -30,10 +30,14 @@ final class PhraseGrammar {
         }
         func add(_ groups: String..., strength: Int = 1, final: Bool = false) {
             let slots = groups.map { $0.split(separator:" ").map(token) }
-            let rule = Pattern(slots:slots,strength:strength,final:final)
             longest = max(longest, slots.reduce(0) { $0 + ($1.map { $0.chars.count }.max() ?? 0) })
-            for key in Set(slots[0].flatMap { [$0.sounds[0],String($0.chars[0])] }) {
-                starts[key,default:[]].append(rule)
+            // Only try tokens with the right onset. A large group of verbs
+            // should not be scanned in full for every syllable of a sentence.
+            for key in [({ (word:Token) in word.sounds[0] }),({ (word:Token) in String(word.chars[0]) })] {
+                for (initial,head) in Dictionary(grouping:slots[0],by:key) {
+                    let rule = Pattern(slots:[head]+slots.dropFirst(),strength:strength,final:final)
+                    starts[initial,default:[]].append(rule)
+                }
             }
         }
 
@@ -65,15 +69,40 @@ final class PhraseGrammar {
         add("先 等会 等一下 一会儿 待会儿 马上 现在", "回去", "再 看 查 拿 取 问 找 收拾 处理", strength:3)
         add("回去", "再", "看 查 找 想 试 确认 讨论 问 处理", strength:4)
 
+        // Treat an AAB or ABAB verb as one unit, including when the user
+        // appends a particle after the decoder has already found the verb.
+        let repeated = SpokenVerbs.reduplicated
+        add(repeated, final:true)
+        add(repeated, SpokenVerbs.particles, strength:5,final:true)
+        add("一起 也要 还要 大家 你们 可以 先 试着 继续 都要 好好 出去",repeated,strength:3)
+        add("再",repeated,strength:4,final:true)
+        let tail = "才行 就好 就好了 看看 试试 也好 也行 一下 的时候 就可以 就能 就会 的话 还能"
+        add("再",repeated,SpokenVerbs.particles+" "+tail,strength:5)
+        add(repeated,tail,strength:3)
+        add(repeated,"的",final:true)
+        add(SpokenVerbs.withPerson,"我 你 他 她 我们 大家",SpokenVerbs.particles,strength:4,final:true)
+        add(SpokenVerbs.repeatedActions,SpokenVerbs.particles,strength:3,final:true)
+        add("再 好好 先", SpokenVerbs.repeatedActions, strength:3)
+        add("好好 认真 慢慢 直接 赶紧", "说话 吃饭 睡觉 休息 说 回去 回来", "吧",final:true)
+        add("再 一起 大家 继续", "加把劲 加把油 努力一下 坚持一下 坚持一会儿 练练 看一眼",strength:4)
+
         // Repetition vs. an action in progress. Require evidence on at least
         // one side of 在/再. A following repetition or measure is stronger.
         let later = "到时候 回头 改天 过会儿 过一会 等一会 等会 等会儿 等下 等一下 稍后 晚点 晚一点 一会儿 下次 有空 有空了 下班后 有时间了 之后 以后 然后 忙完 忙完了 看完 吃完 开完会"
-        let retry = "试 看 说 想 做 改 写 读 听 问 找 发 核对 确认 检查 解释 演示 测试 验证 运行 讨论 考虑 研究 分析 练习"
+        let retry = "试 看 说 想 做 改 写 读 听 问 找 发 核对 确认 检查 解释 演示 测试 验证 运行 讨论 考虑 研究 分析 练习 努力"
         let repeatVerbs = "试试 看看 想想 听听 问问 找找 说说 等等 改改 商量商量 考虑考虑"
         add(later, "再", "联系 说 试 看 想 找 来 去 回 聊 确认 考虑 决定 讨论 告诉 给 帮 见 发 处理 安排 商量 约 问 一起 继续")
         add("麻烦你 麻烦您 请你 请您 能不能 可以 能否 能 需要 要不要 还要 请", "再", retry + " 帮我 给我 发给 来 来个")
         add("我 你 他 我们 你们 大家 可以 麻烦 请", "再", repeatVerbs)
         add("再", retry, "一下 一次 一遍 一下子 一会 一会儿 几次 几遍 一点", strength:3)
+        add("再", "认真 好好 仔细 详细 重新",retry,"一下 一遍 一次 几次 看看 试试",strength:4)
+        add("再", "认真 好好 仔细", SpokenVerbs.repeatedActions,strength:4)
+        add("正在 还在 一直在", "认真 好好 仔细",retry+" 学习 工作 看书",strength:6)
+        add("在家","加班 工作 学习 办公 吃饭 睡觉 带孩子 等你 等我 还是 休息 做饭",strength:5)
+        add("明天 后天 下周 下个月 下班 忙完 等会儿 等一下 之后 到时候 晚点",
+            "再", "联系你 联系我 联系他 联系大家 联系我们 说吧 聊吧 见吧 确认一次 告诉你 问你")
+        add("先试", "一下 一次 一遍",final:true)
+        add("先试", "一下 一次 一遍",SpokenVerbs.particles,final:true)
         add("再", "试一试 看一看 想一想 听一听 问一问 找一找 等一等 看看 试试看", strength:3)
         add(retry, "一遍 两遍 三遍 几遍 多遍 好几遍")
         add("再", "帮我 帮忙 帮他 给我 给你 给他", retry + " 发 看看 回复 联系 一次")
@@ -113,6 +142,36 @@ final class PhraseGrammar {
         add("想问 请问 问下 问一下 确认一下 我想知道", "你有没有 有没有 什么时候 怎么样 能不能 是不是 可不可以")
         add("帮我 麻烦你 请你 请您 能不能 能否", "看一下 看看 检查一下 确认一下 试一下 分析一下 解释一下 处理一下 修改一下 优化一下")
 
+        // Keep the two roles of ba apart. A disposal construction introduces
+        // an object, while an invitation or suggestion can end with 吧.
+        let send = "发给 发到 发送 转给 转发 传给 复制 打开 分享 发我 发过来 发过去 发一下"
+        let items = "地址 位置 定位 链接 文件 资料 截图 照片 图片 消息 论文 文档 邮件 视频 代码 报告"
+        let pointers = "这个 那个 这些 那些 这份 那份 这篇 那篇 这段 那段 刚才的 之前的"
+        add("帮我 麻烦你 请你 记得 先 直接 能不能 能否 可以 一会儿 待会儿 等会儿", "把", pointers+" "+items, strength:3)
+        add("把", pointers, items, strength:3)
+        add("把", items, "再 先 直接 也 "+send, strength:4)
+        add("把它", "发到 发给 发过来 发过去 复制到 放到 存到 转发给 打开 下载 保存 删除 关掉", strength:3)
+        add("再 先 直接 记得 赶紧 已经 马上 刚刚 一会儿 稍后 就", "发过来 发过去 发出去 发给我 发给你 发到群里 发邮件", strength:3)
+        add("发给我 发给你 发给他 发给大家 发到群里 发过去 发过来 回消息 打电话 回电话 发个消息 说一声 看一下 试一下 确认一下 一起去 先走 先忙 再聊 再说 回头见 一起吃饭 到家了", "吧", strength:4,final:true)
+        let endings = "上班 下班 加班 出发 见面 开会 吃饭 上课 睡觉 到家 休息 试试 方便 可以 合适 有空 有时间 没问题 收到 发消息 联系你 联系我"
+        add(endings, "吗 吧",strength:4,final:true)
+        add("在 到 去 来 回","家 公司 学校 办公室 教室 宿舍 酒店 机场 车站 路上 外面 那边 这里 那里",
+            "吗 吧 呢",strength:5,final:true)
+        add("说说 谈谈 听听 分享一下 给我 提点 说一下","你的 你的新 自己的 一个 一点",
+            "看法 想法 建议 意见 机会 方案 理由 例子 解释","吧",strength:4,final:true)
+        add("去 到 在 到了 附近的 一家 那家 这家 找个 去了 带你去",
+            "酒吧 网吧 清吧",strength:5)
+        add("会 喜欢 一起去 还想去 学 练习 第一次 不会 试试 去","骑马",strength:4)
+        add("发我 发给我 给我发 读 说 讲 解释 重复 看 听 运行 确认", "一遍 一次", "吗 吧 呢 好吗 可以吗 行吗", strength:4)
+        add("论文 文章 网页 会议 资料 文件 视频 下载 项目 仓库 代码 邀请 网盘", "的", "链接", strength:4)
+        add("链接", "发我 发给 发到 发过来 发过去 发一下 打不开 已过期 失效 点开 点击 在哪里", strength:4)
+        add("网络 数据库 蓝牙 设备 无线 服务器 手机 耳机", "连接 连接不上 已连接 断开连接", strength:4)
+        add("我去 你去 帮我 想去 顺便 出去 下楼 准备去", "买点 买些 买个 买一份", "东西 吃的 喝的 水 菜 水果 零食 早餐 早饭 午饭 晚饭")
+        add("麻烦你 请你 帮我 可以 能不能 要不要 记得", "写一个 写个 写一段 写一份 写一下", "函数 脚本 程序 例子 代码 方法 报告 说明 总结 文档 计划", strength:4)
+        add("再", "解释得 说得 写得 讲得 描述得 介绍得 分析得", "更 详细 清楚 具体 简单 明白 仔细", strength:4)
+        add("我的 你的 他的 她的 我们的 自己的 这位 那位 博士 硕士 研究生", "导师", strength:3)
+        add("给我 给你 给他 找我 咨询我 问我 联系我", "导师", "看 问 说 回 发 商量 沟通 讨论 确认 联系 的", strength:3)
+
         add("我 你 他 她 我们 咱们 你们 大家 今天 那 那么 要不", "就先",
             "到 这样 走 去 看 做 说 吃 回 来 用 写 把 给 等 试 放 休息 不 聊 确认 处理 讨论")
         add("我 你 他 她 刚 才 刚才 刚刚 又 好像 不小心 可能 经常 总是",
@@ -141,6 +200,8 @@ final class PhraseGrammar {
         add("达成 形成 取得 凝聚", "一致 初步 广泛 重要 基本", "共识")
         add("模型 网络 训练 算法 损失函数 梯度", "已经 没有 还没有 不能 没法 很难 开始 还没 无法 不", "收敛")
         add("做 做个 进行 补 设计 跑 需要 加上 加一个 做一个 进行一个", "消融 对照 对比 复现 验证", "实验")
+        add("结果 实验 数据 证据 足以 能否 能不能 可以 能 能够 是否 足够 无法 不能 不足以", "支撑", "论文 结论 观点 理论 论点 工作 假设 这个 这篇 我的 我们的", strength:4)
+        add("矩阵 线性变换 算子 协方差矩阵", "的 所有 最大 最小", "特征值 特征向量 行列式", strength:4)
     }
 
     func revise(_ text: String, syllables: [String], context: Surroundings,

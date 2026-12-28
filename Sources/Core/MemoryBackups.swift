@@ -71,8 +71,16 @@ struct MemoryBackups {
         defer { sqlite3_close(source) }
         let state = try scalar(source,"SELECT EXISTS(SELECT 1 FROM words) OR EXISTS(SELECT 1 FROM options)")
         if state == "0" {
-            let habits = try scalar(source,"SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='spelling_habits')")
-            guard habits == "1", try scalar(source,"SELECT EXISTS(SELECT 1 FROM spelling_habits)") == "1" else { return nil }
+            // An installation may only contain a contextual choice or a typing habit.
+            var learned = false
+            for table in ["spelling_habits","preferences"] {
+                let exists = try scalar(source,"SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='\(table)')")
+                if exists == "1", try scalar(source,"SELECT EXISTS(SELECT 1 FROM \(table))") == "1" {
+                    learned = true
+                    break
+                }
+            }
+            guard learned else { return nil }
         }
         try files.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         let name = "EigenType-\(Location.build)-\(UUID().uuidString).sqlite3"
