@@ -2,11 +2,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SectionID: String, CaseIterable, Identifiable {
-    case general = "输入与设置", vocabulary = "个人词库", passage = "从文字学习", help = "使用帮助"
+    case general = "输入与设置", panel = "候选栏动画", vocabulary = "个人词库", passage = "从文字学习", help = "使用帮助"
     var id: String { rawValue }
     var symbol: String {
         switch self {
         case .general: return "keyboard"
+        case .panel: return "rectangle.on.rectangle.angled"
         case .vocabulary: return "character.book.closed"
         case .passage: return "text.badge.plus"
         case .help: return "questionmark.circle"
@@ -18,9 +19,10 @@ enum SectionID: String, CaseIterable, Identifiable {
     let db = Lexicon()
     private let backups = MemoryBackups()
     @Published var snapshots = [MemoryBackups.Snapshot]()
-    @Published var section: SectionID = .general
+    @Published var section: SectionID = CommandLine.arguments.contains("--preview-panel") ? .panel : .general
     @Published var status: Installer.Status = .missing
     @Published var options = Options()
+    @Published var cloudStatus = ""
     @Published var search = ""
     @Published var filter = -1
     @Published var items = [Word]()
@@ -92,7 +94,11 @@ enum SectionID: String, CaseIterable, Identifiable {
     }
     func refresh() {
         status = Installer.status()
+        let previouslyOn = options.cloudWords && !options.privateMode
         options = db.options()
+        if options.cloudWords && !options.privateMode {
+            if !previouslyOn || cloudStatus.isEmpty { cloudStatus = CloudWords.read().status }
+        } else { cloudStatus = "" }
         if section == .help {
             do { snapshots = try backups.snapshots() }
             catch { self.error = error.localizedDescription }
@@ -110,6 +116,12 @@ enum SectionID: String, CaseIterable, Identifiable {
         DistributedNotificationCenter.default().postNotificationName(Location.changed,
             object:nil, userInfo:nil, deliverImmediately:true)
         reload()
+    }
+    func updateCloudWords() {
+        guard options.cloudWords, !options.privateMode else { return }
+        cloudStatus = "正在获取公开词表…"
+        DistributedNotificationCenter.default().postNotificationName(CloudWords.refresh,
+            object:nil,userInfo:nil,deliverImmediately:true)
     }
     func recover(_ snapshot:MemoryBackups.Snapshot) {
         do {
@@ -137,6 +149,11 @@ enum SectionID: String, CaseIterable, Identifiable {
         Binding(get:{ self.options[keyPath:path] },set:{ on in
             self.options[keyPath:path] = on; self.db.set(key,on); if self.options.privateMode { self.passage = "" }; self.notify()
         })
+    }
+    func applyPanelStyle(_ style:PanelStyle, transparency:Int, finish:GlassFinish) {
+        guard db.setPanelStyle(style,transparency:transparency,finish:finish) else { error = db.error ?? "未能保存候选栏设置。"; return }
+        options = db.options()
+        notify()
     }
     func perform(_ force:Bool = false) {
         notice = ""

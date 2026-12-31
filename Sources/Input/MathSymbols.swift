@@ -1,104 +1,211 @@
 import Foundation
 
-/// Whole keys only. A longer word such as "alphafold" goes through the
-/// regular decoder, even when one of its prefixes names a Greek letter.
+/// Only exact single names can become a default. Prefix search is limited
+/// to explicit math queries and leaves the original text selectable.
 enum MathSymbols {
     private static let alphabet = "αβγδεζηθικλμνξοπρστυφχψω"
     private static let greek = alphabet + alphabet.uppercased()
-    private static let common = "±×÷√∞≈≠≤≥∑∏∫∂∇∆∈∉⊂⊆∪∩∅∀∃⇒⇔→↔∝⊥∥∠°²³ⁿ₀₁₂ℝℤℕℚℂ"
-    private static let names: [String:String] = {
+    private static let common = "±×÷√≈≠≤≥∞∑∏∫∂∇∈∉⊂∪∩∀∃∅⇒⇔∆⊆⊇⊊⊃→←↔↦↑↓∝⊥∥∠°²³ⁿ₀₁₂ℝℤℕℚℂ∧∨¬∴∵⊕⊗≡≔%‰‱①②③✓✗"
+    private struct Index {
+        var glyphs = [String:String]()
+        var tips = [Character:String]()
+        var palettes = Set<String>()
+    }
+    private static let index:Index = {
+        var catalog = Index()
         let letters = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split(separator:" ")
         let variants: [Character:String] = ["ε":"ϵ","θ":"ϑ","κ":"ϰ","π":"ϖ","ρ":"ϱ","σ":"ς","φ":"ϕ"]
-        var table = [String:String]()
         for (name,letter) in zip(letters,alphabet) {
-            table[String(name)] = String(letter) + letter.uppercased() + (variants[letter] ?? "")
+            let form = String(letter) + letter.uppercased() + (variants[letter] ?? "")
+            catalog.glyphs[String(name)] = form
+            for (i,glyph) in form.enumerated() {
+                let kind = ["小写","大写","变体"][i]
+                catalog.tips[glyph] = "\(kind) \(name)   ·   math\(name)  第 \(i+1) 项"
+            }
         }
-        func add(_ keys:String, _ symbols:String) {
-            for key in keys.split(separator:" ") { table[String(key)] = symbols }
+        func add(_ keys:String, _ symbols:String, _ label:String = "") {
+            let codes = keys.split(separator:" ")
+            for key in codes { catalog.glyphs[String(key)] = symbols }
+            guard !label.isEmpty else { return }
+            for (i,glyph) in symbols.enumerated() where catalog.tips[glyph] == nil || symbols.count == 1 {
+                let hint = i == 0 ? "" : "  第 \(i+1) 项"
+                catalog.tips[glyph] = "\(label)   ·   math\(codes[0])\(hint)"
+            }
+        }
+        // A category is useful as a row of related symbols. A single name
+        // should leave room for alternative Chinese readings on the same page.
+        func palette(_ keys:String, _ symbols:String, _ label:String) {
+            add(keys,symbols,label)
+            catalog.palettes.formUnion(keys.split(separator:" ").map(String.init))
         }
         add("aerfa", "αΑ")
         add("beita", "βΒ")
-        add("lamuda lanbuda lamubuda", "λΛ")
+        add("gama jiama", "γΓ")
+        add("deerta", "δΔ")
+        add("epuxilong yipuxilong", "εΕϵ")
+        add("jieta", "ζΖ")
+        add("yita", "ηΗ")
+        add("xita", "θΘ")
+        add("yueta", "ιΙ")
+        add("kapa", "κΚϰ")
+        add("lamuda lanmuda lanbuda lamubuda", "λΛ")
+        add("miu", "μΜ")
+        add("kesai kexi", "ξΞ")
+        add("rou", "ρΡϱ")
+        add("xigema", "σΣ")
+        add("tao", "τΤ")
+        add("fei", "φΦϕ")
+        add("pusai", "ψΨ")
+        add("oumijia oumiga", "ωΩ")
         add("pai yuanzhoulv", "πΠ")
-        add("sqrt root genhao", "√∛∜")
-        add("sum qiuhe", "∑Σ")
-        add("prod product liancheng", "∏Π")
-        add("int integral jifen", "∫∬∭∮")
-        add("partial piandao piandaoshu", "∂")
-        add("nabla gradient tidu", "∇")
-        add("infty infinity wuqiong wuqiongda", "∞")
-        add("approx yuedengyu", "≈≃≅")
-        add("neq ne budengyu", "≠")
-        add("leq le xiaoyudengyu", "≤")
-        add("geq ge dayudengyu", "≥")
-        add("equiv hengdengyu", "≡")
-        add("pm plusminus zhengfu", "±∓")
-        add("times chenghao", "×·")
-        add("div chuhao", "÷")
-        add("cdot diancheng", "·⋅")
-        add("otimes", "⊗")
-        add("oplus", "⊕")
-        add("angle jiao", "∠")
-        add("degree du", "°")
-        add("perp chuizhi", "⊥")
-        add("parallel pingxing", "∥")
-        add("propto chengzhengbi", "∝")
-        add("in shuyu", "∈∋")
-        add("notin bushuyu", "∉")
-        add("subset ziji", "⊂⊆⊊")
-        add("subseteq", "⊆")
-        add("supset", "⊃⊇")
-        add("cap jiaoji", "∩")
-        add("cup bingji", "∪")
-        add("emptyset kongji", "∅")
-        add("forall renyi", "∀")
-        add("exists cunzai", "∃∄")
-        add("land", "∧")
-        add("lor", "∨")
-        add("neg", "¬")
-        add("arrow jiantou", "→←↑↓↔⇒⇐⇔↦")
-        add("to rightarrow", "→")
-        add("leftarrow", "←")
-        add("implies", "⇒")
-        add("iff", "⇔")
-        add("therefore suoyi", "∴")
-        add("because yinwei", "∵")
+        add("sqrt root genhao kaifang", "√∛∜", "根号")
+        add("cbrt lifanggen", "∛", "立方根")
+        add("fourthroot", "∜", "四次方根")
+        add("sum qiuhe leihe", "∑Σ", "求和")
+        add("prod product liancheng", "∏Π", "连乘")
+        add("int integral jifen", "∫∬∭∮", "积分")
+        add("iint erchongjifen", "∬", "二重积分")
+        add("iiint sanchongjifen", "∭", "三重积分")
+        add("oint huanlujifen", "∮", "环路积分")
+        add("partial piandao piandaoshu pianweifen", "∂", "偏导")
+        add("nabla gradient tidu", "∇", "梯度")
+        add("increment zengliang", "∆", "增量")
+        add("infty infinity wuqiong wuqiongda", "∞", "无穷大")
+        add("approx yuedengyu yuedeng", "≈≃≅", "约等于")
+        add("simeq", "≃", "渐近相等")
+        add("cong", "≅", "全等")
+        add("neq ne budengyu budeng", "≠", "不等于")
+        add("leq le xiaoyudengyu", "≤", "小于等于")
+        add("geq ge dayudengyu", "≥", "大于等于")
+        add("equiv hengdengyu", "≡", "恒等于")
+        add("coloneqq dingyiwei", "≔", "定义为")
+        add("pm plusminus zhengfu", "±∓", "正负号")
+        add("mp minusplus fuzheng", "∓", "负正号")
+        add("times chenghao", "×·", "乘号")
+        add("div chuhao", "÷", "除号")
+        add("cdot diancheng", "·⋅", "点乘")
+        add("dot", "⋅", "点乘")
+        add("otimes tensor zhangliangji", "⊗", "张量积")
+        add("oplus zhihe", "⊕", "直和")
+        add("angle jiao", "∠", "角")
+        add("degree du duhao", "°", "度")
+        add("perp chuizhi zhengjiao", "⊥", "垂直")
+        add("parallel pingxing", "∥", "平行")
+        add("propto chengzhengbi", "∝", "正比于")
+        add("in shuyu", "∈∋", "属于")
+        add("ni contains", "∋", "含有元素")
+        add("notin bushuyu", "∉", "不属于")
+        add("subset ziji", "⊂⊆⊊", "子集")
+        add("subseteq", "⊆", "子集或相等")
+        add("subsetneq zhenziji", "⊊", "真子集")
+        add("supset", "⊃⊇", "超集")
+        add("supseteq", "⊇", "超集或相等")
+        add("cap jiaoji", "∩", "交集")
+        add("cup bingji", "∪", "并集")
+        add("emptyset kongji", "∅", "空集")
+        add("forall renyi", "∀", "任意")
+        add("exists cunzai", "∃∄", "存在")
+        add("nexists bucunzai", "∄", "不存在")
+        add("land", "∧", "逻辑与")
+        add("lor", "∨", "逻辑或")
+        add("neg", "¬", "逻辑非")
+        add("rightarrow to youjiantou xiangyoujiantou xiangyou", "→", "右箭头")
+        add("leftarrow zuojiantou xiangzuojiantou xiangzuo", "←", "左箭头")
+        add("implies", "⇒", "推出")
+        add("iff", "⇔", "当且仅当")
+        add("mapsto yingshedao", "↦", "映射到")
+        add("uparrow shangjiantou xiangshangjiantou xiangshang", "↑", "上箭头")
+        add("downarrow xiajiantou xiangxiajiantou xiangxia", "↓", "下箭头")
+        add("leftrightarrow shuangxiangjiantou zuoyoujiantou", "↔", "双向箭头")
+        add("updownarrow shangxiajiantou", "↕", "上下箭头")
+        add("nearrow youshangjiantou", "↗", "右上箭头")
+        add("searrow youxiajiantou", "↘", "右下箭头")
+        add("swarrow zuoxiajiantou", "↙", "左下箭头")
+        add("nwarrow zuoshangjiantou", "↖", "左上箭头")
+        add("impliedby", "⇐", "反向蕴含")
+        palette("arrow arrows jiantou fangxiangjiantou", "→←↑↓↔↕↗↘↙↖⇒⇐⇑⇓⇔⇕↦⟶⟵⟷↩↪↺↻", "箭头")
+        palette("doublearrow shuangjiantou", "⇒⇐⇑⇓⇔⇕", "双线箭头")
+        palette("longarrow changjiantou", "⟶⟵⟷⟹⟸⟺", "长箭头")
+        add("percent baifenzhi baifenhao baifenbi", "%％", "百分号")
+        add("permille qianfenzhi qianfenhao", "‰", "千分号")
+        add("permyriad wanfenzhi wanfenhao", "‱", "万分号")
+        add("check duigou duihao dagou gouhao", "✓✔√", "对勾")
+        add("cross chahao dacha", "✗✘×", "叉号")
+        add("celsius sheshidu", "℃", "摄氏度")
+        add("fahrenheit huashidu", "℉", "华氏度")
+        add("bullet yuandian", "•·●○", "圆点")
+        add("star wuxingxing wujiaoxing", "★☆", "五角星")
+        add("squarebox fangkuang fuxuankuang", "□■☐☑☒", "方框")
+        let numbers = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+        palette("num circled xuhao daiquan daiquanshuzi yuanquanshuzi daiquanxuhao shuzixuhao", numbers+"⓪", "带圈序号")
+        add("bianhao", numbers)
+        palette("blacknum heiquan shixinxuhao", "❶❷❸❹❺❻❼❽❾❿⓫⓬⓭⓮⓯⓰⓱⓲⓳⓴", "实心序号")
+        palette("parennum kuohaoshuzi kuohaoxuhao", "⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽⑾⑿⒀⒁⒂⒃⒄⒅⒆⒇", "括号序号")
+        palette("roman luomashuzi", "ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹⅺⅻ", "罗马数字")
+        let spoken = "ling yi er san si wu liu qi ba jiu shi shiyi shier shisan shisi shiwu shiliu shiqi shiba shijiu ershi".split(separator:" ")
+        for (name,glyph) in zip(spoken,"⓪"+numbers) {
+            add("quan\(name) daiquan\(name) yuanquan\(name) xuhao\(name)",String(glyph))
+        }
+        palette("fuhao changyongfuhao", "→%①✓←↑↓↔‰②③✗★☆●○□■℃°±×÷≈", "常用符号")
+        add("therefore suoyi", "∴", "所以")
+        add("because yinwei", "∵", "因为")
+        add("real reals shishu", "ℝ", "实数集")
+        add("integer integers zhengshu", "ℤ", "整数集")
+        add("natural ziranshu", "ℕ", "自然数集")
+        add("rational youlishu", "ℚ", "有理数集")
+        add("complex fushu", "ℂ", "复数集")
         add("sets shuji", "ℝℤℕℚℂ")
-        add("sup shangbiao", "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁺⁻")
-        add("sub xiabiao", "₀₁₂₃₄₅₆₇₈₉₊₋")
-        add("square pingfang", "²")
-        add("cube lifang", "³")
+        add("square pingfang", "²", "平方")
+        add("cube lifang", "³", "立方")
+        add("sup shangbiao", "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁺⁻", "上标")
+        add("sub xiabiao", "₀₁₂₃₄₅₆₇₈₉₊₋", "下标")
         add("greek xilazimu", greek)
+        add("calculus weijifen", "∂∇∫∬∭∮∆∑∏∞")
+        add("logic luoji", "∀∃∄∧∨¬⇒⇐⇔∴∵")
         add("symbols shuxuefuhao", common)
-        return table
+        return catalog
     }()
-    // Keep common syllables, words, abbreviations and pinyin aliases in
-    // their usual order. The math prefix always requests the symbol.
+    // Do not reorder a common pinyin syllable, abbreviation or English term.
     private static let direct = Set("alpha beta gamma delta epsilon zeta theta iota kappa lambda omicron sigma upsilon phi psi omega sqrt infty neq leq geq approx nabla forall emptyset subseteq notin otimes oplus".split(separator:" ").map(String.init))
-    private static let prefixOnly: Set<String> = ["ne","le","ge","in","du","to","pm","jiao","suoyi","yinwei","ziji"]
+    private static let prefixOnly = Set("""
+        ne le ge in du to pm jiao suoyi yinwei ziji real integer natural complex tensor shishu zhengshu fushu
+        gama jiama zhihe ni contains dot cong mp fuzheng yita yueta rou tao fei kexi miu jieta logic luoji calculus
+        """.split(whereSeparator:\.isWhitespace).map(String.init))
+
+    private static func search(_ name:String) -> String? {
+        guard name.count >= 2 else { return nil }
+        let matches = index.glyphs.keys.filter { $0.hasPrefix(name) }.sorted {
+            ($0.count,$0) < ($1.count,$1)
+        }
+        var seen = Set<Character>()
+        let forms = matches.compactMap { index.glyphs[$0] }
+        let hits = forms.compactMap(\.first).filter { seen.insert($0).inserted }
+        if hits.count == 1 { return forms.first }
+        return hits.isEmpty ? nil : String(hits)
+    }
 
     static func merge(_ key:String, into choices:inout [Choice]) -> Bool {
         let prefixed = key.hasPrefix("math")
         let name = prefixed ? String(key.dropFirst(4)) : key
         if !prefixed && prefixOnly.contains(name) { return false }
-        guard let glyphs = key == "math" ? common + greek : names[name] else { return false }
-        let symbols = glyphs.map { Choice(text:String($0),origin:.symbol) }
+        let exact = key == "math" ? common + greek : index.glyphs[name]
+        guard let glyphs = exact ?? (prefixed ? search(name) : nil) else { return false }
+        let symbols = glyphs.map { Choice(text:String($0),origin:.symbol,detail:index.tips[$0]) }
         choices.removeAll { $0.text.count == 1 && glyphs.contains($0.text) }
         guard prefixed || direct.contains(name) else {
-            // One symbol is enough beside a common reading like 吃 (chi).
+            if index.palettes.contains(name) {
+                choices.insert(contentsOf:symbols,at:min(1,choices.count))
+                return false
+            }
             choices.insert(symbols[0],at:min(1,choices.count))
             choices.insert(contentsOf:symbols.dropFirst(),at:min(5,choices.count))
             return false
         }
-        // Keep explicit user choices ahead of defaults. When the user
-        // requested math by prefix, omit unrelated pinyin fragments.
-        let keep = choices.prefix(1).filter {
-            [.system,.pinned,.learned,.expression,.domain].contains($0.origin)
-        }
+        let keep = choices.prefix(1).filter { [.system,.pinned,.learned,.expression,.domain].contains($0.origin) }
         let literal = keep.first?.text == key ? [] : [Choice(text:key,origin:.literal)]
-        let head = keep + (key == "math" ? literal + symbols : symbols + literal)
-        let rest = choices.filter { $0.text != key && $0.text != keep.first?.text }
-        choices = prefixed ? head : head + rest
+        let browse = key == "math" || exact == nil
+        let head = keep + (browse ? literal + symbols : symbols + literal)
+        choices = prefixed ? head : head + choices.filter { $0.text != key && $0.text != keep.first?.text }
         return true
     }
 }

@@ -25,6 +25,32 @@ struct ShiftTap {
     }
 }
 
+private enum InputPosition {
+    // IMK line offsets are relative to the current inline session. In contrast,
+    // firstRect takes a document range. Zero also means the current selection
+    // when there is no marked text (continuations and mode changes).
+    static func line(_ client: IMKTextInput, documentIndex: Int? = nil) -> NSRect? {
+        let screens = NSScreen.screens
+        func visible(_ rect: NSRect) -> Bool {
+            guard rect.height > 0, rect.height.isFinite else { return false }
+            let point = NSPoint(x:rect.origin.x,y:rect.midY)
+            return screens.contains { $0.frame.insetBy(dx:-1,dy:-1).contains(point) }
+        }
+        var rect = NSRect.zero
+        _ = client.attributes(forCharacterIndex:0,lineHeightRectangle:&rect)
+        if visible(rect) { return rect }
+        func at(_ index: Int) -> NSRect? {
+            guard index != NSNotFound else { return nil }
+            var actual = NSRange()
+            let line = client.firstRect(forCharacterRange:NSRange(location:index,length:0),actualRange:&actual)
+            return visible(line) ? line : nil
+        }
+        if let index = documentIndex, let line = at(index) { return line }
+        let selection = client.selectedRange().location
+        return selection == documentIndex ? nil : at(selection)
+    }
+}
+
 @objc(EigenTypeInputController)
 final class EigenTypeInputController: IMKInputController {
     static weak var active: EigenTypeInputController?
@@ -45,8 +71,17 @@ final class EigenTypeInputController: IMKInputController {
     private var expanded = false
     private var navigated = false
     private var anchor = NSRect.zero
+    private var positionRetry: DispatchWorkItem?
     private var markedStart: Int?
     private var commitEnd: Int?
+    private struct Continuation {
+        let trigger:String
+        let text:String
+        var end:Int?
+        var visible = false
+    }
+    private var continuation:Continuation?
+    private var pending:DispatchWorkItem?
     private var nearby = Surroundings()
     private var filter: Filter = .normal
     private var lastConversion: (text:String, keys:String, time:TimeInterval)?
@@ -74,6 +109,8 @@ final class EigenTypeInputController: IMKInputController {
     }
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
+        dismissContinuation()
+        if !composing { anchor = .zero }
         // IMK may activate the same client twice while a modifier is down.
         // A new input session must always be able to return to Chinese.
         if Self.active !== self {
@@ -90,6 +127,7 @@ final class EigenTypeInputController: IMKInputController {
         learner.boundary()
     }
     override func deactivateServer(_ sender: Any!) {
+        dismissContinuation()
         sentence.end()
         if composing { commitComposition(sender) }
         CandidatePanel.shared.dismiss(self)
@@ -101,6 +139,8 @@ final class EigenTypeInputController: IMKInputController {
         super.deactivateServer(sender)
     }
     override func inputControllerWillClose() {
+        positionRetry?.cancel()
+        dismissContinuation()
         if Self.active === self { Self.active = nil }
         romanMode = false
         shiftTap = ShiftTap()
@@ -108,9 +148,16 @@ final class EigenTypeInputController: IMKInputController {
         CandidatePanel.shared.dismiss(self)
         super.inputControllerWillClose()
     }
-    override func hidePalettes() { CandidatePanel.shared.dismiss(self) }
+    override func hidePalettes() {
+        positionRetry?.cancel()
+        dismissContinuation()
+        CandidatePanel.shared.dismiss(self)
+    }
 
     private func reset() {
+        positionRetry?.cancel()
+        positionRetry = nil
+        dismissContinuation()
         raw = ""; editedFrom = nil; caret = 0; page = 0; selected = 0; expanded = false; navigated = false
         filter = .normal
         undoSegmentFirst = false
@@ -122,10 +169,16 @@ final class EigenTypeInputController: IMKInputController {
     }
     private func write(_ text:String) {
         guard let target = client() else { return }
+        let previousOffer = continuation
+        dismissContinuation()
         replacing = true
         lastConversion = nil
         target.insertText(text, replacementRange:noRange)
         replacing = false
+        if let old = previousOffer, (text == "，" || text == "。"), old.text.hasPrefix(text) {
+            let next = Continuation(trigger:old.trigger+text,text:String(old.text.dropFirst()),end:old.end.map { $0+1 })
+            schedule(next)
+        }
     }
     private func cancel() {
         reset()
@@ -141,6 +194,8 @@ final class EigenTypeInputController: IMKInputController {
     // Read only once per composition, excluding either the selection or the
     // previous conversion being reopened. Never learn text fetched from a client.
     private func readContext(replacing range:NSRange? = nil) {
+        // Only reuse a known position within this composition and its continuation.
+        anchor = .zero
         nearby = Surroundings()
         precedingWord = ""
         guard ranker.options.contextual, !ranker.options.privateMode, let target = client() else { return }
@@ -206,7 +261,7 @@ final class EigenTypeInputController: IMKInputController {
         commitEnd = nil
         return true
     }
-    private func drawPanel(mark:Bool = false,replacement:NSRange? = nil) {
+    private func drawPanel(mark:Bool = false,replacement:NSRange? = nil,retry:Bool = false) {
         guard let target = client(), composing else { return }
         let spelling = ranker.preedit.isEmpty ? raw : ranker.preedit
         if mark {
@@ -218,14 +273,23 @@ final class EigenTypeInputController: IMKInputController {
         }
         // A selection change leaves the marked range in place. Avoid synchronous
         // calls back into the host application for every arrow-key repeat.
-        if mark || anchor == .zero {
+        if mark || retry {
+            positionRetry?.cancel()
+            positionRetry = nil
             let range = target.markedRange()
             markedStart = range.location == NSNotFound ? nil : range.location
-            let idx = markedStart ?? 0
-            anchor = .zero
-            _ = target.attributes(forCharacterIndex:idx,lineHeightRectangle:&anchor)
-            if anchor == .zero || abs(anchor.minX) > 100000 {
-                anchor = NSRect(origin:NSEvent.mouseLocation,size:.zero)
+            if let line = InputPosition.line(target,documentIndex:markedStart) {
+                anchor = line
+            } else if !retry {
+                // Some editors publish geometry one layout pass after setMarkedText.
+                // Query it once more without writing the marked text a second time.
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, Self.active === self else { return }
+                    self.drawPanel(retry:true)
+                }
+                positionRetry = work
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.025,execute:work)
+                if anchor == .zero { return }
             }
         }
         CandidatePanel.shared.show(controller:self,caret:anchor,spelling:prefix+spelling,choices:visible,
@@ -275,7 +339,76 @@ final class EigenTypeInputController: IMKInputController {
         if page == oldPage && CandidatePanel.shared.select(selected, for:self) { return }
         drawPanel()
     }
-    func clicked(_ index:Int) { choose(index, explicit:true) }
+    func clicked(_ index:Int) {
+        if continuation != nil { _ = acceptContinuation(); return }
+        choose(index, explicit:true)
+    }
+
+    private func dismissContinuation() {
+        guard let old = continuation else { return }
+        pending?.cancel()
+        pending = nil
+        continuation = nil
+        if old.visible { CandidatePanel.shared.dismiss(self) }
+    }
+
+    private func offer(after text:String, left:String, personal:Bool = true) {
+        guard let next = NextPhrase.suggestion(after:text,left:left,options:ranker.options,db:lexicon,
+                                               allowPersonal:personal) else { return }
+        schedule(Continuation(trigger:String(text.suffix(7)),text:next,end:commitEnd))
+    }
+
+    // Validate the insertion point again on Tab or click. Never put a
+    // suggestion in the marked range or replace a selection in the host.
+    private func position(for item:Continuation) -> NSRange? {
+        guard Self.active === self, !composing, !romanMode, ranker.options.nextPhrase,
+              !ranker.options.privateMode, let target = client() else { return nil }
+        let cursor = target.selectedRange()
+        guard cursor.length == 0, cursor.location != NSNotFound,
+              item.end == nil || item.end == cursor.location else { return nil }
+        if ranker.options.contextual {
+            let around = ZCNearby(target,cursor)
+            guard around[0].isEmpty ? item.end != nil : around[0].hasSuffix(item.trigger),
+                  !around[1].hasPrefix(item.text) else { return nil }
+        }
+        return cursor
+    }
+
+    private func schedule(_ item:Continuation) {
+        dismissContinuation()
+        continuation = item
+        // Skip transient prompts while the next syllable is already being typed.
+        let display = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            guard let cursor = self.position(for:item), let target = self.client() else {
+                self.dismissContinuation(); return
+            }
+            let rect = InputPosition.line(target,documentIndex:cursor.location) ?? self.anchor
+            self.continuation?.end = cursor.location
+            self.continuation?.visible = true
+            CandidatePanel.shared.show(controller:self,caret:rect,spelling:"",choices:[Choice(text:item.text,origin:.continuation)],
+                                       page:0,active:0,more:false,privacy:false,expanded:false)
+            let expiry = DispatchWorkItem { [weak self] in self?.dismissContinuation() }
+            self.pending = expiry
+            DispatchQueue.main.asyncAfter(deadline:.now()+7,execute:expiry)
+        }
+        pending = display
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.09,execute:display)
+    }
+
+    private func acceptContinuation() -> Bool {
+        guard let item = continuation, item.visible, let cursor = position(for:item) else {
+            dismissContinuation(); return false
+        }
+        dismissContinuation()
+        sentence.end(); learner.boundary()
+        write(item.text)
+        commitEnd = cursor.location+item.text.utf16.count
+        // A linked poem can continue. Selecting an automatic suggestion
+        // must not train a circular association in the personal dictionary.
+        offer(after:String(item.text.drop(while:{ !$0.isHan })),left:"",personal:false)
+        return true
+    }
 
     private func finish(_ parts:[Piece], explicit:Bool, literal:Bool = false, learning:Bool = true) {
         let text = parts.map(\.text).joined()
@@ -293,6 +426,7 @@ final class EigenTypeInputController: IMKInputController {
             let knownEnglish = ranker.english[text.lowercased()]?.lowercased() == text.lowercased()
             learner.record(parts,explicit:explicit,options:ranker.options,isDomain:ranker.known.contains(text) || knownEnglish,literal:literal,left:left,offered:offered,editedFrom:revision)
             sentence.append(text,counted:learner.lastCounted,options:ranker.options)
+            if !literal && keys != text { offer(after:text,left:left) }
         } else { sentence.end(); learner.boundary() }
     }
     private func literal() {
@@ -301,11 +435,12 @@ final class EigenTypeInputController: IMKInputController {
     private func choose(_ i:Int,explicit:Bool) {
         guard visible.indices.contains(i) else { return }
         if confirmed.isEmpty {
-            if let top = candidates.first, ![.pinned,.system,.completion,.symbol].contains(top.origin) {
+            if let top = candidates.first, ![.pinned,.system,.completion,.symbol,.cloud].contains(top.origin) {
                 initialSuggestion = top.text
             } else { initialSuggestion = "" }
         }
         let value = visible[i]
+        if value.origin == .cloud { initialSuggestion = "" }
         let used = value.index.map { Int(ZCConsumed(raw.lowercased(),Int32($0))) } ?? raw.count
         let n = used > 0 ? used : raw.count
         let picked = explicit || page > 0 || i > 0
@@ -327,8 +462,9 @@ final class EigenTypeInputController: IMKInputController {
                    learning:![.system,.emoji,.symbol,.stroke,.radical].contains(value.origin))
         }
     }
-    private func flush() {
+    private func flush(keepContinuation:Bool = false) {
         guard composing else { return }
+        defer { if !keepContinuation { dismissContinuation() } }
         if isLiteral {
             let top = visible.first?.text ?? ""
             if !top.contains(where: \.isHan) || !top.contains(where: \.isRoman) { literal(); return }
@@ -382,6 +518,7 @@ final class EigenTypeInputController: IMKInputController {
         return true
     }
     func settingsChanged() {
+        dismissContinuation()
         if !ranker.options.shiftSwitch { romanMode = false }
         shiftTap = ShiftTap()
         editedFrom = nil
@@ -393,6 +530,7 @@ final class EigenTypeInputController: IMKInputController {
         if composing { refresh() }
     }
     private func toggleRoman() {
+        dismissContinuation()
         // Commit the confirmed prefix and exact remaining keys once. A mode
         // change is not an English vocabulary pick or a spelling correction.
         if composing { commitComposition(nil) }
@@ -413,6 +551,14 @@ final class EigenTypeInputController: IMKInputController {
         if ranker.options.shiftSwitch && shiftTap.handle(event) { toggleRoman() }
         guard event.type == .keyDown else { return false }
         let modifiers = flags.intersection([.command,.option,.control,.shift])
+        if let item = continuation {
+            let plain = modifiers.isEmpty && !flags.contains(.capsLock)
+            if plain && key == 48 && !event.isARepeat && acceptContinuation() { return true }
+            if plain && key == 53 && item.visible { dismissContinuation(); return true }
+            let separator = (event.characters == "," && item.text.hasPrefix("，")) ||
+                            (event.characters == "." && item.text.hasPrefix("。"))
+            if !plain || !separator || !ranker.options.punctuation { dismissContinuation() }
+        }
         // After commit, plain Delete belongs to the editor. Only an explicit
         // Shift-Delete can turn committed text back into marked pinyin.
         if key == 51, modifiers == [.shift], !composing, !romanMode,
@@ -514,7 +660,7 @@ final class EigenTypeInputController: IMKInputController {
         if isLiteral && (c == "-" || c == "_" || c == "." && raw.last?.isNumber == true) {
             insert(c); return true
         }
-        if composing { flush() }
+        if composing { flush(keepContinuation:ranker.options.punctuation && (c == "," || c == ".")) }
         sentence.end(); learner.boundary()
         let afterDigit = decimal
         decimal = false
@@ -571,16 +717,13 @@ final class EigenTypeInputController: IMKInputController {
 enum ModeIndicator {
     static var panel: NSPanel?
     static func show(_ mode:String, at client:IMKTextInput?) {
-        var rect = NSRect.zero
-        if let client {
-            let index = client.selectedRange().location
-            _ = client.attributes(forCharacterIndex:index == NSNotFound ? 0:index,lineHeightRectangle:&rect)
-        }
-        let p = rect == .zero ? NSEvent.mouseLocation : rect.origin
+        let point = client.flatMap { InputPosition.line($0)?.origin }
         panel?.orderOut(nil)
         let font = NSFont.systemFont(ofSize:mode.count > 2 ? 13:16,weight:.semibold)
         let width = max(36,ceil((mode as NSString).size(withAttributes:[.font:font]).width)+20)
-        let screen = NSScreen.screens.first { $0.frame.contains(p) }?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+        let screen = point.flatMap { p in NSScreen.screens.first { $0.frame.contains(p) } }?.visibleFrame
+            ?? NSScreen.main?.visibleFrame ?? .zero
+        let p = point ?? NSPoint(x:screen.midX-width/2,y:screen.minY+90)
         let x = min(max(screen.minX+4,p.x),screen.maxX-width-4)
         let panel = NSPanel(contentRect:NSRect(x:x,y:max(screen.minY+5,p.y-40),width:width,height:32),
                           styleMask:[.nonactivatingPanel,.borderless],backing:.buffered,defer:false)

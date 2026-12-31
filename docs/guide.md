@@ -1,13 +1,13 @@
 # EigenType 使用指南
 
-[返回首页](../README.md) · [安装与启用](#安装与启用) · [试打](#试打简拼) · [数学符号](#数学符号和希腊字母) · [退回拼音](#退回拼音重新选) · [学习术语](#让它学习已经写好的文字) · [快捷键](#键盘和候选栏) · [隐私](#数据与隐私) · [升级与卸载](#更新与移除) · [源码构建](#从源码构建)
+[返回首页](../README.md) · [安装与启用](#安装与启用) · [试打](#试打简拼) · [数学符号](#数学符号和希腊字母) · [退回拼音](#退回拼音重新选) · [学习术语](#让它学习已经写好的文字) · [候选栏动画](#候选栏动画与透明度) · [快捷键](#键盘和候选栏) · [隐私](#数据与隐私) · [升级与卸载](#更新与移除) · [源码构建](#从源码构建)
 
 ## 安装与启用
 
 **已安装旧版？** 直接按[升级步骤](#更新与移除)操作，保留本机的个人词库和设置。
 
 1. 确认「关于本机」中显示的是 Apple 芯片。当前安装包面向 macOS 13 及以上版本，暂未提供 Intel 版。
-2. [下载安装包](https://github.com/YMNY722/EigenType/releases/download/v1.8.8/EigenType-1.8.8-macOS-arm64.dmg)，双击磁盘映像，打开里面的「EigenType」。
+2. [下载安装包](https://github.com/YMNY722/EigenType/releases/latest)，双击磁盘映像，打开里面的「EigenType」。
 3. 点击 **安装到这台 Mac**。EigenType 会将设置应用和输入法安装到当前用户目录。若出现「启用输入法」，再点击一次。
 4. 在屏幕右上角的输入法菜单选择 **EigenType**，也可以在设置应用中点击「切换到 EigenType」。打开「文本编辑」或设置页的试打框，输入 `nihao` 并按空格确认。
 
@@ -138,7 +138,21 @@ EigenType 不会扫描整台 Mac 上的文档，也不会自动读取其他输�
 
 ## 数学符号和希腊字母
 
+**常用符号可以直接打拼音。** 第一项保留原来的文字，按 `2` 选择旁边的符号。输入 `fuhao` 按 ↓ 浏览常用符号。
+
+| 输入 | 可选符号 |
+| --- | --- |
+| `baifenzhi`、`qianfenzhi`、`wanfenzhi` | %、‰、‱ |
+| `jiantou` | →、←、↑、↓，按 ↓ 可选斜箭头、双向箭头等 |
+| `xuhao` | ① 至 ⑳ 和 ⓪，也可用 `quanyi` 选 ①、`quanshi` 选 ⑩ |
+| `shixinxuhao`、`kuohaoxuhao`、`luomashuzi` | ❶、⑴、Ⅰ 等 |
+| `duigou`、`chahao`、`sheshidu` | ✓、✗、℃ |
+
+想让符号排在首位，可输入 `mathpercent`、`matharrow`、`mathnum`，按空格分别得到 %、→、①。
+
 中文模式下输入 `lambda`，按空格得到 **λ**，按数字键 `2` 得到 **Λ**，直接按回车保留 **lambda**。`alpha` 和 `beta` 同理。想浏览符号，输入 `math` 按 ↓ 展开，用方向键选中后按空格。
+
+只记得开头时，可以输入 `mathlam`，在原文后面选择 λ 或 Λ。输入 `mathcalculus` 浏览微积分符号，`mathlogic` 浏览逻辑符号。展开后，将鼠标移到符号上或用方向键选中它，底部会显示名称和输入码。
 
 | 想输入 | 键入后按空格 |
 | --- | --- |
@@ -147,7 +161,7 @@ EigenType 不会扫描整台 Mac 上的文档，也不会自动读取其他输�
 | √、∞、≈、≠、≤、≥ | `sqrt`、`infty`、`approx`、`neq`、`leq`、`geq` |
 | ∑、∫、∂、∇、∈、∀ | `mathsum`、`mathint`、`mathpartial`、`nabla`、`mathin`、`forall` |
 
-全部 24 个希腊字母都能用 `math` 加英文名输入。遇到拼音重名时，单打 `pi`、`xi` 等仍优先给出中文。输入 `mathgreek` 按 ↓ 浏览大小写，`mathsup` 和 `mathsub` 可选上下标。符号以普通文本插入，不写入个人词库。可在「键盘」中关闭「数学符号候选」。
+全部 24 个希腊字母都能用 `math` 加英文名输入。遇到拼音重名时，单打 `pi`、`xi` 等仍优先给出中文。输入 `mathgreek` 按 ↓ 浏览大小写，`mathsup` 和 `mathsub` 可选上下标。符号以普通文本插入，不写入个人词库。可在「输入与设置」的「键盘」区域关闭「数学与常用符号」。
 
 ## 直接输入表情
 
@@ -168,13 +182,46 @@ EigenType 不会扫描整台 Mac 上的文档，也不会自动读取其他输�
 
 候选栏默认每行 5 项。支持鼠标点选、触控板滚动和键盘翻页。展开动画还在播放时就能选词或收起面板。开启 macOS 的「减弱动态效果」后，EigenType 会跟随系统设置。
 
+候选栏跟随正在输入的拼音。应用暂时没有返回位置时，会先沿用本次输入的位置并重试。如果始终取不到位置，候选栏会固定在屏幕下方。移动鼠标不会带走候选栏。
+
+### 候选栏动画与透明度
+
+打开 **EigenType → 候选栏动画**，点卡片预览，满意后点右上角的「应用到输入法」。预览用的是固定示例，不写入个人词库。
+
+| 样式 | 选词时的效果 |
+| --- | --- |
+| A 轻滑 | 高亮框紧跟方向键，适合快速连续选词 |
+| B 舒展 | 候选逐行展开，选框滑动时轻微回弹 |
+| C 淡映 | 底色柔和渐变，下划线左右滑动，跨行时淡出淡入 |
+| D 液态玻璃 | 磨砂背景透出底色，无色选框的高光随选词移动 |
+
+选 **D** 后，用「选框」菜单对比清透、水滴和细边。三种选框都保留透明中心，只改变边缘。点「正文」或「壁纸」更换预览背景。拖动「通透度」调整透出的背景色，调到 100% 仍保留磨砂效果。点「推荐」恢复到 80%，再点「应用到输入法」保存。
+
+按 `↓` 展开、`←` `→` 选词、`Esc` 收起。可以切换中文、数学符号和希腊字母示例，点月亮预览深色效果。macOS 26 使用系统玻璃材质，较早系统使用毛玻璃。开启系统的「降低透明度」或「增强对比度」时，面板使用实色背景。
+
+### 上屏联想
+
+在 **输入与设置 → 上屏联想** 中开关，默认开启。确认 `bairiyishanjin`「白日依山尽」后，候选栏会提示「，黄河入海流」。按 `Tab` 或点击提示接写，再次确认可以继续下一句。自己先打逗号也可以。
+
+常见诗句、成语和固定表达来自本机词表。打开上下文选词后，还会从个人词库里挑出反复使用、有明显偏好的相邻词。提示只在确认后短暂出现。按 `Esc`、继续打字或移动光标都可以忽略，空格和删除键照常使用。隐私模式下不显示联想。
+
+### 云端新词
+
+默认关闭。在 **输入与设置 → 云端新词** 打开后，输入法会下载[公开热榜](https://github.com/solarhell/hot-search-crawler)和[白霜拼音网络词表](https://github.com/gaboolic/rime-frost/blob/master/cn_dicts_cell/exthot.dict.yaml)。开启期间约每小时检查热榜，每天检查网络词表，也可以点「立即更新」。如果网络暂时不可用，已有词库和缓存仍能用，超过七天的热榜不再显示。
+
+全拼和三个字母以上的简拼可匹配云词。带 ☁︎ 的候选不会取代本地首选，选中后只输入文字。已经在首页的本地候选不会重复出现。公开榜单会变化，具体能打出的词随更新时间而变。
+
+只向 GitHub Pages 和 GitHub 的公开文件地址请求词表，服务方会接收正常网络请求信息（如 IP 地址）。输入内容、上下文和个人词库不随请求发送。缓存保存在本机 `~/Library/Caches/EigenType/`，和个人词库分开。关闭云词后停止下载并隐藏云词。已主动选用并学入个人词库的词可以继续使用。
+
+### 常用快捷键
+
 | 按键 | 功能 |
 | --- | --- |
 | `←` / `→` | 上一个或下一个候选，可连续跨页 |
 | `↓` | 从单行展开，再按移到下一行 |
 | `↑` | 展开后移到上一行 |
 | `空格` / `1` 至 `5` | 确认高亮项，或选择高亮行内对应序号的词 |
-| `Tab` / `Shift + Tab` | 下一个或上一个候选 |
+| `Tab` / `Shift + Tab` | 选词时移到下一个或上一个候选。已上屏且显示联想时，`Tab` 接写 |
 | `-` / `=` 或 `[` / `]` | 前后翻页 |
 | `Option + ←` / `Option + →` | 在当前拼音中移动光标，方便改一个字母 |
 | `回车` | 直接按保留原文，移动候选或展开后按则确认选词 |
@@ -198,7 +245,7 @@ EigenType 不会扫描整台 Mac 上的文档，也不会自动读取其他输�
 | 关闭「自动学习术语」 | 减少自动合并新词，保留基础选词记忆 |
 | 关闭「从已输入的句子学习」 | 关闭句子分析与相邻词连打推荐，基础选词和术语开关独立控制 |
 | 关闭「根据上下文选词」 | 停止读取光标附近文字，已学到的搭配仍可参与排序 |
-| 打开「隐私模式」 | 暂停学习，隐藏个人候选，停用上下文读取和系统自定义短语。关闭后可继续使用原有词库 |
+| 打开「隐私模式」 | 暂停学习、上屏联想和云词下载，隐藏个人候选和云词，停用上下文读取和系统自定义短语 |
 
 EigenType 将个人词库保存在当前用户的「资源库」下，数据库文件名为 `memory.sqlite3`。它包含已学词语、输入码、使用次数、最近使用时间、前后搭配、置顶状态及偏好设置。发生改选时，还会在本机记录候选对、相关前词、偏好权重和更新时间。删除相关词条或清空记忆时，一并移除对应偏好。输入时临时分析的上下文不会作为文档存档。自动学习可能保留有意义的短语，手动选择「同时把整段保存为短语」时会保存所选原文。
 
@@ -212,7 +259,7 @@ EigenType 将个人词库保存在当前用户的「资源库」下，数据库�
 **在同一台 Mac、同一 macOS 用户下直接升级。** 个人记忆保存在应用之外。下载文件本身不会改动词库，升级时也不用先卸载、清空记忆或手动导出词表。
 
 1. 切换到 ABC 或苹果拼音。若旧版设置窗口正在运行，先退出设置应用。
-2. 打开[新版磁盘映像](https://github.com/YMNY722/EigenType/releases/latest)中的 EigenType，点击 **更新到 1.8.8**。
+2. 从[发布页](https://github.com/YMNY722/EigenType/releases/tag/v1.8.9)下载 `EigenType-1.8.9-macOS-arm64.dmg`，打开里面的 EigenType，点击 **更新到 1.8.9**。
 3. 更新后切回 EigenType，试打自己的短码，或到「个人词库」搜索一个熟悉的词。
 
 **保留哪些内容？** 继续使用原来的个人词库，包括术语、简拼、自定义短码、置顶、使用次数、前后搭配、改选偏好、误键习惯和设置。新版会结合新词典与上下文重新排序，个别候选的位置可能变化。更换电脑或 macOS 用户时，个人记忆不会自动同步。
@@ -241,7 +288,8 @@ cd EigenType
 | 个人词库、选词学习、相邻词连打 | [Lexicon.swift](../Sources/Core/Lexicon.swift) · [Learning.swift](../Sources/Core/Learning.swift) · [PhraseLinks.swift](../Sources/Core/PhraseLinks.swift) |
 | 句子提取、停顿触发 | [Passage.swift](../Sources/Core/Passage.swift) · [SentenceDraft.swift](../Sources/Input/SentenceDraft.swift) |
 | 候选排序、同音消歧、拼音纠错 | [Ranker.swift](../Sources/Input/Ranker.swift) · [WritingContext.swift](../Sources/Input/WritingContext.swift) · [PhraseGrammar.swift](../Sources/Input/PhraseGrammar.swift) · [SpellingAid.swift](../Sources/Input/SpellingAid.swift) |
-| 候选窗与动画 | [Panel.swift](../Sources/Input/Panel.swift) · [Motion.swift](../Sources/Input/Motion.swift) |
+| 候选窗与动画 | [Panel.swift](../Sources/Input/Panel.swift) · [CandidateView.swift](../Sources/Input/CandidateView.swift) · [CandidateGlass.swift](../Sources/Input/CandidateGlass.swift) · [Motion.swift](../Sources/Input/Motion.swift) |
+| 常用符号、上屏联想与云端新词 | [MathSymbols.swift](../Sources/Input/MathSymbols.swift) · [NextPhrase.swift](../Sources/Core/NextPhrase.swift) · [CloudFeed.swift](../Sources/Input/CloudFeed.swift) |
 | 默认术语与上下文示例 | [terms.txt](../Assets/terms.txt) · [context.tsv](../Assets/context.tsv) |
 | 安装、设置和词库管理 | [Sources/Center](../Sources/Center) · [MemoryBackups.swift](../Sources/Core/MemoryBackups.swift) |
 

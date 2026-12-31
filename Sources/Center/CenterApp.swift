@@ -20,6 +20,11 @@ struct EigenTypeCenter: App {
                 .onAppear { center.refresh(); NSApp.activate(ignoringOtherApps:true) }
                 .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in center.refresh() }
                 .onReceive(DistributedNotificationCenter.default().publisher(for: Location.changed)) { _ in center.refresh() }
+                .onReceive(DistributedNotificationCenter.default().publisher(for:CloudWords.changed)) { note in
+                    if center.options.cloudWords, !center.options.privateMode, let status = note.userInfo?["status"] as? String {
+                        center.cloudStatus = status
+                    }
+                }
                 .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String))) { _ in center.refresh() }
                 .alert("EigenType",isPresented:Binding(get:{ !center.error.isEmpty },set:{ if !$0 { center.error = "" } })) {
                     Button("好") { center.error = "" }
@@ -73,33 +78,7 @@ struct RootView:View {
             }.padding(.horizontal,12).frame(width:183).background(.regularMaterial)
             Divider()
             VStack(alignment:.leading,spacing:18) {
-                HStack {
-                    Text(center.section.rawValue).font(.system(size:23,weight:.bold))
-                    Spacer()
-                    if center.section == .general {
-                        if center.status == .selected {
-                            Button("切回苹果简体拼音") {
-                                if !AppleInput.selectPinyin() { Installer.keyboard() }
-                                DispatchQueue.main.asyncAfter(deadline:.now()+0.3) { center.refresh() }
-                            }.controlSize(.large)
-                        }
-                        Button(center.actionText) { center.perform() }
-                            .buttonStyle(.borderedProminent).controlSize(.large)
-                            .disabled(center.busy || center.status == .selected)
-                    } else if center.section == .vocabulary {
-                        if !center.retired.isEmpty {
-                            Button("已清理 · \(center.retired.count)") { showRetired = true }
-                                .help("查看或恢复自动清理的词条和误拼")
-                        }
-                        Menu {
-                            Button("导入词表…") { center.loadTerms() }
-                            Button("导出词表…") { center.saveTerms() }.disabled(center.total == 0)
-                        } label:{ Image(systemName:"ellipsis.circle").font(.title3) }
-                            .menuStyle(.borderlessButton).fixedSize()
-                        Button { center.edit() } label: { Label("添加词条",systemImage:"plus") }
-                            .controlSize(.large).buttonStyle(.borderedProminent)
-                    }
-                }.frame(height:36)
+                if center.section != .panel { heading }
                 if !center.notice.isEmpty {
                     HStack {
                         Text(center.notice).font(.callout)
@@ -110,6 +89,7 @@ struct RootView:View {
                 }
                 switch center.section {
                 case .general: GeneralView()
+                case .panel: PanelSettings()
                 case .vocabulary: DictionaryView()
                 case .passage: PassageView()
                 case .help: HelpView()
@@ -120,6 +100,35 @@ struct RootView:View {
         }
         .sheet(isPresented:$showRetired) { CleanupView().environmentObject(center) }
         .sheet(isPresented:$center.showEditor) { EditWord(item:center.editing).environmentObject(center) }
+    }
+    private var heading:some View {
+        HStack {
+            Text(center.section.rawValue).font(.system(size:23,weight:.bold))
+            Spacer()
+            if center.section == .general {
+                if center.status == .selected {
+                    Button("切回苹果简体拼音") {
+                        if !AppleInput.selectPinyin() { Installer.keyboard() }
+                        DispatchQueue.main.asyncAfter(deadline:.now()+0.3) { center.refresh() }
+                    }.controlSize(.large)
+                }
+                Button(center.actionText) { center.perform() }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .disabled(center.busy || center.status == .selected)
+            } else if center.section == .vocabulary {
+                if !center.retired.isEmpty {
+                    Button("已清理 · \(center.retired.count)") { showRetired = true }
+                        .help("查看或恢复自动清理的词条和误拼")
+                }
+                Menu {
+                    Button("导入词表…") { center.loadTerms() }
+                    Button("导出词表…") { center.saveTerms() }.disabled(center.total == 0)
+                } label:{ Image(systemName:"ellipsis.circle").font(.title3) }
+                    .menuStyle(.borderlessButton).fixedSize()
+                Button { center.edit() } label: { Label("添加词条",systemImage:"plus") }
+                    .controlSize(.large).buttonStyle(.borderedProminent)
+            }
+        }.frame(height:36)
     }
 }
 
@@ -189,6 +198,21 @@ struct GeneralView: View {
                     SettingRow("根据上下文选词","本地语言模型结合光标前后文字和当前拼音，帮助区分同音词。",center.bind("contextual",\.contextual))
                         .disabled(center.options.privateMode)
                     Divider()
+                    SettingRow("上屏联想","确认诗句、常用搭配后，按 Tab 或点选接写。继续打字或按 Esc 忽略。",center.bind("nextPhrase",\.nextPhrase))
+                        .disabled(center.options.privateMode)
+                    Divider()
+                    SettingRow("云端新词","从 GitHub 下载公开热榜和词表。拼音在本机匹配，不上传输入内容。新词旁显示 ☁︎。",center.bind("cloudWords",\.cloudWords))
+                        .disabled(center.options.privateMode)
+                    if center.options.cloudWords && !center.options.privateMode {
+                        HStack {
+                            Label(center.status == .selected ? center.cloudStatus : "切换到 EigenType 后自动更新",systemImage:"cloud")
+                                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                            Spacer()
+                            Button("立即更新") { center.updateCloudWords() }
+                                .disabled(center.status != .selected || center.cloudStatus == "正在获取公开词表…")
+                        }.padding(.bottom,4)
+                    }
+                    Divider()
                     SettingRow("科研词库","优先提供机器学习、语音和图像处理领域的词汇。",center.bind("professional",\.professional))
                     Divider()
                     SettingRow("隐私模式","暂停学习，暂时隐藏个人词库中的候选。",center.bind("privateMode",\.privateMode))
@@ -206,7 +230,7 @@ struct GeneralView: View {
                     Divider()
                     SettingRow("表情符号候选","输入 emoji 展开常用表情，接着打拼音搜索，例如 emojixiaoku。",center.bind("emoji",\.emoji))
                     Divider()
-                    SettingRow("数学符号候选","输入 lambda 选 λ 或 Λ，回车保留英文。输入 mathpi 选 π，输入 math 后按 ↓ 浏览常用符号。",center.bind("mathSymbols",\.mathSymbols))
+                    SettingRow("数学与常用符号","输入 jiantou 选 →，xuhao 选 ①，baifenzhi 选 %，lambda 选 λ。输入 fuhao 或 math 按 ↓ 展开。",center.bind("mathSymbols",\.mathSymbols))
                 }
             }.padding(1)
         }

@@ -42,7 +42,9 @@ final class Conversation {
     private struct Rule {
         let slots: [Slot]
         let weight: Int
-        var anchored = false
+        let anchored: Bool
+        let technical: Bool
+        let minimum: Int
     }
     private var groups = [[UInt8:[Word]]]()
     private var starts = [UInt8:[Rule]]()
@@ -52,6 +54,8 @@ final class Conversation {
     init() {
         var ids = [String:Int]()
         var sounds = [String:[[UInt8]]]()
+        var lengths = [Int]()
+        var technical = false
         func group(_ key:String) -> Int {
             if let id = ids[key] { return id }
             var words = [UInt8:[Word]]()
@@ -64,6 +68,7 @@ final class Conversation {
             }
             let id = groups.count
             groups.append(words)
+            lengths.append(words.values.flatMap { $0 }.map { $0.sounds.count }.min() ?? 0)
             ids[key] = id
             return id
         }
@@ -73,7 +78,13 @@ final class Conversation {
                 let optional = field.hasPrefix("?")
                 return Slot(group:group(optional ? String(field.dropFirst()) : field),optional:optional)
             }
-            let rule = Rule(slots:slots,weight:weight)
+            func makeRule(from start:Int) -> Rule {
+                let tail = slots[start...]
+                let minimum = tail.reduce(0) { $0 + ($1.optional ? 0 : lengths[$1.group]) }
+                return Rule(slots:Array(tail),weight:weight+(start > 0 ? 9:0),
+                            anchored:start > 0,technical:technical,minimum:minimum)
+            }
+            let rule = makeRule(from:0)
             var letters = Set<UInt8>()
             for slot in slots {
                 letters.formUnion(groups[slot.group].keys)
@@ -83,7 +94,7 @@ final class Conversation {
             // A word just before the caret can occupy a slot without
             // being typed again. Index only the remaining part of the rule.
             for i in slots.indices.dropLast() {
-                let tail = Rule(slots:Array(slots[(i+1)...]),weight:weight+9,anchored:true)
+                let tail = makeRule(from:i+1)
                 for words in groups[slots[i].group].values {
                     for word in words where word.text.count >= 2 || ["先","再","请","把"].contains(word.text) {
                         follows[word.text,default:[]].append(tail)
@@ -92,7 +103,7 @@ final class Conversation {
             }
         }
 
-        let person = "?你 我 我们 你们 大家 咱们 他 她"
+        let person = "?你 我 我们 你们 大家 咱们 他 她 他们 她们"
         let time = "?现在 今天 明天 后天 昨天 刚才 最近 这两天 一会儿 一会 等会儿 等会 待会儿 晚点"
         let period = "?下午 晚上 上午 早上 中午 今晚 明早 明晚"
         let later = "等一下 等会 等会儿 一会儿 一会 待会 待会儿 过一会 过一会儿 回头 晚点 晚一点 到时候 明天 下次 有空 忙完 忙完了 等下 下班 下班了 到家 到家了 开完会 忙完之后 吃完饭"
@@ -164,7 +175,7 @@ final class Conversation {
 
         // Lead-ins are shared across requests, questions and replies. The
         // inner clause still has to account for every remaining initial.
-        preamble = group("那 要不 不过 如果 不知道 所以 然后 那就 我想 我想知道 我想问 我想问一下 我觉得 我感觉 我希望 我发现 我看 我知道 我不知道 我也不知道 我这边 你那边 请问一下 等我 等你 刚才 刚刚 不好意思 不好意思我 其实 麻烦你 方便的话 有空的时候 等一下 稍等一下")
+        preamble = group("那 要不 不过 如果 不知道 所以 然后 那就 我想 我想知道 我想问 我想问一下 我觉得 我感觉 我希望 我发现 我看 我知道 我不知道 我也不知道 我这边 你那边 请问一下 等我 等你 刚才 刚刚 不好意思 不好意思我 其实 麻烦你 方便的话 有空的时候 等一下 稍等一下 说实话 没关系 没事 你先忙 你忙你的 快到了 这件事 这个问题 接下来")
         let subject = "这个 那个 这里 这件事 这句话 这段话 这个问题 这个方法 这个方案 这个项目 这个结果 这个实验 这个模型 这个公式 这个东西 这个功能 这个输入法 这样 这样做 这部分 这个地方 这种情况 这个文件"
         let attitude = "?觉得 认为 感觉 发现 说 说得 做得 看起来 听起来 好像 可能 应该 真的"
         let quality = "好 方便 清楚 不错 好用 难用 对 明白 理解 可行 可以 合适 合理 正确 麻烦 简单 复杂 重要 有用 需要 有帮助 有道理 有问题 有点问题 还可以 没问题 不太好 不太对 不太好用 差一点"
@@ -177,9 +188,13 @@ final class Conversation {
         add(person,time,period,"?还","有没有 还有没有 有 没有 还有","?更好的 其他的 别的 什么 更多","时间 办法 问题 空 建议 想法 需要 机会 地方","?一起去 一起吃饭 一起去吃饭 见面 聊一聊 聊聊 过来 吗 呢",weight:7)
         add(person,request,"?帮我 再 先","说得 做得 写得 讲得 解释得 描述得 回答得 分析得 想得","?再 更 太 很 比较 特别","慢 快 详细 仔细 清楚 具体 明白 简单 好 不错 对 有道理","?一点 一下 一些 点 吗 吧 了")
         add(person,request,"?再 更","详细 具体 仔细 清楚 简单 认真",verbs,"?一下 一遍 一点 一次",end)
+        add(person,"能不能 可以 可不可以 能否 请你 帮我","?再 更","详细 具体 仔细 简单",
+            "解释 讲 说 分析 说明 介绍","一下 一遍 一点 一次",end,weight:12)
         add(person,"?正在 在 还在 已经 刚 刚刚 还没 没有 还没有 又","?想 看 考虑 处理 解决 检查 分析 讨论 确认 修改 研究 优化 发现 遇到 碰到 提交了","这个问题 这件事 这个方法 这个方案 这个结果 这个项目 这个模型 这些问题 问题 代码 文件 论文 申请 报告 作业","?了 吗 怎么办")
         add(person,"?刚 刚刚 还没 没有 已经 才 还没有","打完字 写完 看完 吃完饭 忙完 开完会 做完 睡醒 回来 到家 下班 收到 看到","?了 了吗 了没 吗 没有 再说 再联系")
-        add(person,"?一会儿 一会 等一下 马上 快 现在","就到 就来 就去 就回来 就出发 就过去 就回去 就给你发 就发给你 就可以了","?了 啊 吧")
+        let arrival = "就到 就来 就去 就回来 就出发 就过去 就回去 就给你发 就发给你 就可以了"
+        add(person,"?现在",arrival,"?了 啊 吧")
+        add(person,"一会儿 一会 等一下 马上 快 待会儿",arrival,"?了 啊 吧",weight:12)
         add(person,"?想 打算 先 现在 准备 可以","找个 约个 换个 约一个 换一个 找一个","时间 地方","?再聊 聊聊 见面 讨论一下 吃饭 一起吃饭",end)
         add(person,"?想 请你 想请你 可以 可以麻烦你 想让你","帮 帮我 帮忙","一个忙 个忙 看一眼 问一下 确认一下 处理一下 看一下","?吗 行吗 可以吗")
         add(person,"?想 希望 需要 打算","?再 先 重新 直接","试试 试一下 看看 了解一下 找一下 优化 修改 改进 训练 研究 解决 处理 看一下 分析一下 讨论一下 问一下",object+" 这个模型 这个公式 这个实验 这个功能 模型 数据 实验结果 训练结果",end)
@@ -202,6 +217,92 @@ final class Conversation {
         add(person,"?定在 约在 大概 定到 改到",period,slots,"到 至",slots)
         add(person,time,"上午 早上", "十点 十一点 八点 九点 七点 六点","?半 钟 左右 之前 以后","?"+action+" 见 开个会",end,weight:4)
         add(person,"?下周一 下周二 下周三 下周四 下周五 周末 周一 周二 周三 周四 周五 周六 周日",period,action,end)
+
+        // Time and recipient can occur on either side of a short clause.
+        let location = "这里 那里 这儿 那儿 酒店 公司 楼下 门口 学校 办公室 车站 机场 地铁站 家里"
+        let callback = "打电话 打个电话 回电话 回个电话 发消息 发个消息 回消息 发邮件 发个定位 报个平安"
+        let finish = "看完 听完 做完 写完 忙完 开完会 到家 下班 收到 到了 有空"
+        add(time,period,slots,"?半 钟 左右","我们 咱们 大家 你们","?一起 准时 再",action+" 开个会 碰个面",end,weight:7)
+        add(person,"约在 定在 约到 改到",time,period,slots,"?半 钟 左右","?见面 碰面 见 开会",end,weight:9)
+        add(person,time,"在 到 去",location,"等你 等我 等一下 见面 开会 取快递 见",end,weight:7)
+        add(person,time,period,"回来 回去 回家 过来 过去 出去 一起 来 去","吃饭 吃晚饭 吃个饭 吃午饭 上课 开会 取快递 找我 找你 找他",end,weight:6)
+        add(later,"我 我们 你 你们","回来 回去 过来 过去 来 去","找你 找我 接你 接我 上班 开会 吃饭 拿东西",end,weight:6)
+        add(person,"?已经 还没 刚","吃过 吃完 吃","早饭 午饭 晚饭 早餐 午餐 晚餐 饭","了 了吗 没 没有 了没 吗",weight:6)
+        add(person,"订了 订好 约了 买了 订 预订了",time,period,"的","酒店 车票 机票 火车票 电影票 房间",end,weight:6)
+        add(time,period,slots,"?半 钟 左右","到 到了 能到 到达 回",location,end,weight:7)
+        add(person,time,"说话 接电话 聊天 打电话 见面 过来 开会","方便吗 方便不方便 方不方便 可以吗 行吗",weight:7)
+        add("?等 等我 等你 你 我",finish,"?以后 之后 了 的时候","?再 记得 就 马上 先",
+            "给我 给你 给他 给她",callback,end,weight:7)
+        add(person,finish,"?以后 之后 了","?再 记得 就","告诉我 告诉你 跟我说 跟你说 通知我 提醒我","一声 一下",end,weight:8)
+        add(person,time,"?想 再 先 记得","给我 给你 给他 给她",callback,end,weight:6)
+        add(person,"等下 等一下 一会儿 晚点 记得","再 先","试 发 看 读 说 做 确认 考虑 检查","一次 一遍 一下",end,weight:8)
+        add("我这边 你那边 我这里 你那里","?现在 刚才 今天","网络 信号 网速 声音 画面",
+            "不太好 有点卡 不好 很差 不稳定 断了 听不清楚",end,weight:8)
+        add(person,"?已经 刚才 刚刚 才","把",message+" 这个文件 资料 报告 作业",send,"?了 了吗 没有 吧",weight:5)
+        let received = "收到 看到 看见 打开 下载 确认 看完 听到"
+        let author = "你 我 他 她 你们 他们"
+        add(person,"?还没 没有 还没有 已经 刚刚 刚 才",received,"?了",author,
+            "?刚 刚才 今天 昨天 刚刚 之前","?发 发来 发过来 发给我 发给你 说 写 转发",
+            "的",message+" 回复 报告 资料 内容","?了 了吗 吗 没有",weight:7)
+        add(person,"?先 再",verbs,"一下 一遍","再 就 然后",send,"?吧 好吗 可以吗",weight:7)
+        add(person,"?先",finish,"?之后 以后 了","再 就",contact+" 发给你 发给我",end,weight:8)
+        add(person,"?先 再 帮我 记得","发个 发一条 发一个 发一份 打个 打一个 留个",message,end,weight:5)
+        add(person,"?现在 先","有个 有一个 有几个","问题 想法 事情 建议 消息 事",
+            "想问你 想问一下 想跟你说 想告诉你 想跟你讨论一下 要问你 要告诉你",end,weight:6)
+        add(person,"?真的 还 真 确实 可能 现在","不太 不是很 还不太 不怎么 有点",
+            "理解 了解 清楚 明白 方便 舒服 确定 好 对 习惯",end,weight:5)
+        add(person,"?稍后 现在 还是","先","忙 走 进去 出去 回家 回去 回来 吃饭 休息 睡觉 去忙","?了 吧 啊 一下 一会儿",weight:4)
+        add("?谢谢 辛苦 麻烦","你 您 大家 你们","?再 帮我","跑一趟 跑一趟了 看一下 处理一下 费心了 帮忙了",end)
+        add(person,"?已经 刚才 不小心 又","打错字 选错字 按错键 发错消息 输错密码 忘记密码 删错文件","?了",
+            "怎么办 怎么改 怎么恢复 怎么撤回 怎么解决",weight:7)
+        add(person,"?先 再 直接","把","?这个 那个 这两个 这些","问题 文件 事情 任务 工作",
+            "解决掉 解决好 处理好 处理完 做完 完成 发给我 发给你",end,weight:6)
+        let item = "耳机 耳机盒 手机 钥匙 充电器 数据线 电脑 快递 钱包 充电宝"
+        add("?我的 你的 他的 她的 这个 那个",item,"找不到了 在哪里 在哪 放在哪里了 在哪儿 忘带了 没电了 不见了",weight:6)
+        add(person,"记得 别忘了 不要忘了","带 带上 拿上 拿好","?我的 你的",item,end)
+        add(person,"?先 还是 就","这样 这么 那么","吧 定了 决定了 说定了",weight:6)
+        add("?接下来 然后 现在",person,"应该 可以 需要 该 要","怎么做 怎么办 怎么处理 怎么解决",end,weight:6)
+
+        let document = "这段话 这句话 这段文字 这篇文章 这篇论文 这个文档 这段代码 这封邮件 这个问题 这个文件"
+        let language = "中文 英文 汉语 英语 日语 法语 德语"
+        add(polite,help,"把 将",document,"翻译成 翻成 改成 换成",language,end,weight:9)
+        add(polite,help,"把 将",document,"修改 改 润色 整理 改写 总结 精简 解释 优化","一下 一遍",end,weight:7)
+        add(polite,"用",language,"回答 解释 总结 分析 描述 介绍 说明","?一下","我的问题 这个问题 "+document,end,weight:8)
+        add("这个问题 这个方法 这个方案 这个实验 这个结果 这篇论文","?到底 现在 还",
+            "可不可行 有没有问题 怎么样 做得怎么样 能说明什么 有什么问题 还能改进吗",weight:6)
+        add("还有什么 有没有什么 有没有 还有没有","?可以 能 需要 值得 有待",
+            "改进 优化 调整 修改 补充 注意","的地方 的问题 的内容",end,weight:6)
+        add(person,"?先 来 再",verbs,"一下 一遍",subject,end,weight:4)
+        add("这个 那个 这款","输入法 键盘 软件 系统","能不能 能否 可以 会不会 支不支持",
+            "?自动 直接","纠错 学习 记住 输入中文 切换 识别 联想",end,weight:8)
+
+        // Respect the professional vocabulary switch, including anchored tails.
+        technical = true
+        let model = "模型 这个模型 大模型 语言模型 大语言模型 神经网络 卷积神经网络"
+        let metric = "准确率 精度 性能 效果 泛化能力 推理能力 推理速度 训练速度 稳定性 鲁棒性"
+        let measure = "结果 实验结果 输出 表现 效果 结论 意义 原理"
+        let method = "梯度下降 随机梯度下降 反向传播 强化学习 监督学习 深度学习"
+        add("这个实验 实验 这个方法 这个模型 这个算法 这个方案 这个项目","的",measure,
+            "怎么样 如何 是什么 好不好 能说明什么 怎么解释 有没有问题",weight:9)
+        add(person,"?想 想要 打算 需要 准备 来","做 做个 做一个 跑 跑个 跑一个 补一个 进行",
+            "消融实验 对照实验 对比实验 实验 测试 分析 验证",end,weight:8)
+        add(person,"?想 打算 需要 准备 来","用 使用 通过",method,"?来 进行",
+            "训练模型 优化模型 优化参数 更新参数 求解 微调模型",end,weight:9)
+        add("?为什么 怎么",model+" "+method+" 损失函数 训练","?为什么 怎么","没有 不 还没 一直不 无法",
+            "收敛 下降 稳定 提升 生效",end,weight:8)
+        add("怎么 如何 怎样 有没有办法","提高 提升 改善 优化",model,"?的",metric,weight:8)
+        add(model+" 模型训练 "+method,"的",metric+" "+measure+" 训练过程 训练方法 训练数据 损失函数 学习率 参数 结构 输出结果",weight:7)
+        add(person,"想 需要 希望 可以 打算","?重新 继续 开始","训练 微调 测试 部署 优化",model,end,weight:6)
+        add(person,"?想 希望 准备","看看 查看 分析 解释 对比 检查","?一下",model,"的",measure+" "+metric,end,weight:7)
+        add(person,"?想 需要 打算","把 将",model,"部署到 部署在 放到 下载到","本地 服务器 服务器上 电脑上",end)
+        add(polite,help,"把 将","这两个 两个 这几个 这两组","矩阵 向量 数 相量","相乘 相加 相减 做内积 做外积",end,weight:8)
+        add("矩阵 这个矩阵 方阵 协方差矩阵","的","特征值 特征向量 行列式 秩 逆矩阵 转置",weight:8)
+        add("训练 推理 运行 部署 测试 调试 安装 更新","的时候 时 过程中","出现了 遇到了 出现 有",
+            "?一个 几个 一些","问题 错误 异常",end,weight:6)
+        add("?这个 那个 这篇","论文 实验 方法 模型","的","实验部分 方法部分 结果 分析 结论 细节",
+            "需要 还需要 还可以 应该","补充 修改 完善 改进 解释 验证",end)
+        add("这个问题 这个任务 这个错误","?可以 能不能 能 需要","通过 靠",
+            "训练 微调 优化 调参 修改代码 重新训练","解决 改善 完成 修复",end)
     }
 
     struct Reading {
@@ -217,7 +318,7 @@ final class Conversation {
         let end: Int
     }
 
-    func readings(_ code:String, parts:[String], initials:Set<Int>, source:String, fixed:Set<Int>, left:String) -> [Reading] {
+    func readings(_ code:String, parts:[String], initials:Set<Int>, source:String, fixed:Set<Int>, left:String, professional:Bool) -> [Reading] {
         let bytes = Array(code.utf8)
         guard (2...64).contains(bytes.count) else { return [] }
         let chars = Array(source)
@@ -270,7 +371,7 @@ final class Conversation {
             guard begin < bytes.count else { continue }
             var rules = starts[bytes[begin]] ?? []
             if begin == 0 { rules += contextRules }
-            for rule in rules {
+            for rule in rules where rule.minimum <= bytes.count-begin && (!rule.technical || professional) {
                 func visit(_ slot:Int, _ pos:Int, _ text:String, _ split:[String], _ priority:Int) {
                     if slot == rule.slots.count {
                         let whole = start == 0 && pos == bytes.count

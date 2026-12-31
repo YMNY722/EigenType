@@ -1,49 +1,54 @@
 <h1 align="center"><img src="docs/icon.png" width="48" height="48" alt=""> EigenType</h1>
-<p align="center"><strong>分开选过的术语，下次用简拼连打。遇到同音词看上下文，打错一个字母也能接着写。</strong><br>
-macOS 离线拼音输入法 · 约 91 万条补充词条 · 本机学习 · 无需账号</p>
+<p align="center"><strong>记住你常选的词，按上下文区分同音词，在长句里也能纠正误拼。</strong><br>
+macOS 拼音输入法 · 本机学习 · 离线可用 · 无需账号</p>
 
 <p align="center">
-  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.8.8/EigenType-1.8.8-macOS-arm64.dmg"><strong>下载 EigenType 1.8.8</strong></a> ·
-  <a href="#安装与启用">安装与升级</a> ·
+  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.8.9/EigenType-1.8.9-macOS-arm64.dmg"><strong>下载 EigenType 1.8.9</strong></a> ·
+  <a href="#安装与升级">安装与升级</a> ·
   <a href="docs/guide.md">使用手册</a> ·
   <a href="https://github.com/YMNY722/EigenType/releases">所有版本</a>
-  <br><sub>Apple 芯片 Mac · macOS 13 及以上</sub>
+  <br><sub>Apple 芯片 Mac · macOS 13 及以上 · 同一账户升级保留个人词库</sub>
 </p>
 
 ## 和 Mac 自带拼音有什么不同？
 
-| 场景 | 苹果简体拼音 | EigenType |
+| 场景 | 苹果简体拼音 | 用 EigenType 试一试 |
 | --- | --- | --- |
-| 记术语 | [自定义短语和输入码](https://support.apple.com/zh-hans/guide/chinese-input-method/cim165f83982/mac) | 连续选过「稀疏」和「矩阵」，再打 `xsjz` 就能优先选到**稀疏矩阵**。也能[从论文批量提取术语](docs/guide.md#让它学习已经写好的文字) |
-| 看上下文 | [显示联想词语](https://support.apple.com/zh-hans/guide/chinese-input-method/cim21aa5fa50/mac) | 同样打 `gongshi`，「数学」后优先给出**公式**，「达成」后优先给出**共识** |
-| 纠正误拼 | [自动纠正拼写](https://support.apple.com/zh-hans/guide/chinese-input-method/cim21aa5fa50/mac) | `tyingjian` → **听见**。长句中间漏了一个 `i`，`tiduxiajangdeguocheng` → **梯度下降的过程** |
+| 记住术语 | [自定义短语和输入码](https://support.apple.com/zh-hans/guide/chinese-input-method/cim165f83982/mac) | 连续选过「稀疏」和「矩阵」，下次打 `xsjz`，**稀疏矩阵**就能排到前面 |
+| 区分同音词 | [显示联想词语](https://support.apple.com/zh-hans/guide/chinese-input-method/cim21aa5fa50/mac) | 同样打 `gongshi`，「数学」后优先选**公式**，「达成」后优先选**共识** |
+| 纠正误拼 | [自动纠正拼写](https://support.apple.com/zh-hans/guide/chinese-input-method/cim21aa5fa50/mac) | 多按一个键，`tyingjian` → **听见**。句中少打一个字母，`tiduxiajangdeguocheng` → **梯度下降的过程** |
 
-**全拼和简拼可以混着打。** `xiaorongsy` → **消融实验**，`mingtianshangwushidiankh` → **明天上午十点开会**。
+**主动改选比直接按空格更有分量。** 经常把 `xiao` 打成 `xio`？多次改正后，相关建议会更靠前。误键习惯与个人词条分开保存。写论文时，也可以[从文字中批量提取术语](docs/guide.md#让它学习已经写好的文字)。
 
-**写公式不用切输入法。** `lambda` → **λ**，`alpha` → **α**，`beta` → **β**。输入 `math` 按 ↓ 浏览[数学符号和希腊字母](docs/guide.md#数学符号和希腊字母)。
-
-**主动改选比默认上屏更能说明你的偏好。** 经常把 `xiao` 打成 `xio`？多次主动改正后，相关建议会更靠前。误键习惯与个人词条分开保存。
-
-### 同样打 `xsjz`，学习前后有什么不同？
-
-| 学习前 · 稀疏矩阵排第 5 | 连续选过「稀疏」「矩阵」后 · 排第 1 |
+| 第一次打 `xsjz` | 连续选过「稀疏」「矩阵」后 |
 | :---: | :---: |
-| <img src="docs/sparse-matrix-before.png" width="450" alt="EigenType 学习前，学生家长排第一，稀疏矩阵排第五"> | <img src="docs/sparse-matrix-after.png" width="450" alt="EigenType 学习后，稀疏矩阵升至首选"> |
+| <img src="docs/sparse-matrix-before.png" width="450" alt="学习前，稀疏矩阵排第五"> | <img src="docs/sparse-matrix-after.png" width="450" alt="学习后，稀疏矩阵升至首选"> |
 
-<sub>两图均为 EigenType。候选顺序因人而异，读取前后文需应用支持。[试试「策略蒸馏」](docs/guide.md#试打简拼)</sub>
+<sub>两图均为 EigenType。候选顺序因人而异，读取前后文需应用支持。</sub>
 
-## 安装与启用
+## 试试这几个输入
 
-**首次安装**　打开磁盘映像，双击 **EigenType** → **安装到这台 Mac** → 在菜单栏切换到 **EigenType**。
+- **长句简拼**　`wshlcfm` → 晚上回来吃饭吗。全拼和简拼也能混用，`xiaorongsy` → 消融实验。
+- **[数学与常用符号](docs/guide.md#数学符号和希腊字母)**　`lambda` → λ。打 `baifenzhi` 按 2 选 %，打 `jiantou`、`xuhao` 按 ↓ 展开箭头或带圈序号。
+- **[上屏联想](docs/guide.md#上屏联想)**　确认「白日依山尽」后，按 Tab 接上「，黄河入海流」。继续打字即可忽略。
+- **[云端新词](docs/guide.md#云端新词)**　默认关闭。在「输入与设置」中开启后下载公开词表，匹配到的新词旁有 ☁︎ 标记。拼音在本机匹配，不上传输入内容。
 
-**旧用户直接升级，保留个人记忆。** 在同一台 Mac、同一 macOS 用户下，切到 ABC 或苹果拼音，打开新版磁盘映像中的 EigenType，点 **更新到 1.8.8**。无需卸载或导出词表。安装程序会先备份，再更新程序。[查看备份与恢复](docs/guide.md#更新与移除)
+在[候选栏动画](docs/guide.md#候选栏动画与透明度)里预览轻滑、舒展、淡映和液态玻璃。液态玻璃可调通透度和选框样式。
 
-> 当前版本使用本地签名，尚未通过 Apple 公证。如果提示「Apple 无法验证」，请先核对来源并阅读[首次打开说明](docs/guide.md#安装与启用)。
+## 安装与升级
 
-按 `↓` 展开候选，`←` `→` 移动，空格确认。确认后直接退格删字。轻按 `Shift` 可让还没选词的字母原样上屏并切到英文。
+**首次安装**　[下载磁盘映像](https://github.com/YMNY722/EigenType/releases/download/v1.8.9/EigenType-1.8.9-macOS-arm64.dmg)并打开，双击 **EigenType** → **安装到这台 Mac**，从菜单栏切换到 EigenType。
+
+**旧用户无需卸载。** 在原来的 Mac 和 macOS 用户账户下，先切换到 ABC 或苹果拼音，退出旧版设置应用。打开新版磁盘映像里的 EigenType，点击 **更新到 1.8.9**。
+
+安装程序会先备份已有记忆，再替换程序。个人词条、置顶、短码、选词偏好、误键习惯和设置继续沿用。备份失败时会停止更新。[备份与恢复说明](docs/guide.md#更新与移除)
+
+> 安装包使用本地签名，尚未通过 Apple 公证。若提示「Apple 无法验证」，请核对下载来源并参阅[首次打开说明](docs/guide.md#安装与启用)。
+
+按 ↓ 展开候选，← → 移动，空格确认。确认后退格直接删字。轻按 Shift 可以把尚未转换的字母原样输入并切到英文。
 
 ## 数据与隐私
 
-每位用户从自己的空白个人词库开始，输入和学习都在本机完成。记忆不会自动跨设备或账户同步。可单独忘记某个词，或用隐私模式暂停学习并隐藏个人候选。[管理个人词库](docs/guide.md#数据与隐私)
+每位新用户从空白个人词库开始。学习记录保存在本机，不会自动跨设备或账户同步。隐私模式会暂停学习并隐藏个人候选。[管理个人词库](docs/guide.md#数据与隐私)
 
 [快捷键](docs/guide.md#键盘和候选栏) · [升级与卸载](docs/guide.md#更新与移除) · [从源码构建](docs/guide.md#从源码构建) · [反馈问题](https://github.com/YMNY722/EigenType/issues) · [GPL-3.0-only](LICENSE) · [致谢](docs/guide.md#开源许可与致谢)

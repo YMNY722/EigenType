@@ -1,33 +1,6 @@
 import AppKit
 import NaturalLanguage
 
-struct Choice {
-    enum Origin { case base, correction, context, language, domain, learned, pinned, expression, completion, literal, system, radical, stroke, emoji, symbol }
-    let text: String
-    let origin: Origin
-    var index: Int? = nil
-    var score: Double = 0
-    var correctedCode: String? = nil
-    var label: String {
-        switch origin {
-        case .correction: return "纠错"
-        case .context: return "上下文"
-        case .domain: return "专业词库"
-        case .pinned: return "置顶"
-        case .learned: return "个人词库"
-        case .expression: return "常用表达"
-        case .completion: return "补全"
-        case .literal: return "原文"
-        case .system: return "系统短语"
-        case .radical: return "拆字"
-        case .stroke: return "笔画"
-        case .emoji: return "表情"
-        case .symbol: return "数学符号"
-        default: return ""
-        }
-    }
-}
-
 enum Filter { case normal, radical, tone(Int) }
 
 final class Ranker {
@@ -38,6 +11,7 @@ final class Ranker {
     var replacements: [String:String] = [:]
     let db: Lexicon
     var options: Options
+    var cloud = CloudWords.Index()
     private var previousToken = ""
     private var tails: [(String,Spelling)] = []
     func endComposition() { surrounding = Surroundings(); contextual.reset() }
@@ -323,7 +297,8 @@ final class Ranker {
         var shortcuts = [Conversation.Reading]()
         if options.contextual && chineseInput && !spelled && english[code] == nil &&
             (mixed == nil || mixed?.choice.origin == .language) {
-            shortcuts = conversation.readings(code,parts:syllables,initials:initials,source:sentence ?? "",fixed:fixed,left:context.left)
+            shortcuts = conversation.readings(code,parts:syllables,initials:initials,source:sentence ?? "",
+                                              fixed:fixed,left:context.left,professional:options.professional)
             // Personal choices, explicit terms and stronger context have
             // priority. Keep another complete reading near the top as well.
             let knownTerm = options.professional && domains[code] != nil
@@ -515,6 +490,10 @@ final class Ranker {
         if allowRepair, chineseInput, options.mathSymbols, MathSymbols.merge(code,into:&result) {
             preedit = raw
             if code.hasPrefix("math") { more = false }
+        } else if allowRepair, chineseInput, options.cloudWords, !options.privateMode,
+                  code.count >= 3, english[code] == nil, !code.hasPrefix("math"),
+                  !result.prefix(2).contains(where:{ $0.origin == .symbol }) {
+            cloud.merge(code,into:&result)
         }
         return result
     }
@@ -809,6 +788,17 @@ final class Ranker {
         let code = raw.lowercased()
         let bytes = Array(code.utf8), typed = Array(raw.utf8), n = bytes.count
         if english[code]?.lowercased() == code || known.contains(raw) { return nil }
+        // An exact mixed entry such as lambda演算 is stronger evidence than
+        // decoding the Chinese tail in isolation (演算 and 盐酸 sound alike).
+        if options.english, raw == code, let entry = english[code] {
+            let token = entry.prefix(while:\.isRoman), han = entry.dropFirst(token.count)
+            if token.count >= 3, !han.isEmpty, han.allSatisfy(\.isHan) {
+                let parts = Spelling.latin(String(han))
+                if token.lowercased()+parts.replacingOccurrences(of:" ",with:"") == code {
+                    return (Choice(text:entry,origin:.language,score:139),token.lowercased()+" "+parts)
+                }
+            }
+        }
         let (before,after) = spell.boundaries(bytes)
         let full = before[n]
         let upper = raw != code
@@ -863,8 +853,26 @@ final class Ranker {
         func convert(_ parts:[String], left:String, right:String) -> String? {
             guard !parts.isEmpty else { return "" }
             let key = parts.joined()
-            guard let han = ZCChoices(key,0,1).first, han.allSatisfy(\.isHan),
+            guard var han = ZCChoices(key,0,1).first, han.allSatisfy(\.isHan),
                   ZCConsumed(key,0) == key.count, spell.fullySpelled(ZCPreedit(),han:han) else { return nil }
+            if options.contextual, right.first?.isRoman == true {
+                // A following tool name resolves the last verb without
+                // rewriting earlier characters or later English tokens.
+                for (suffix,verb) in [("zhengzaiyong","正在用"),("xiangyong","想用"),("zaiyong","在用")] {
+                    guard key.hasSuffix(suffix), han.count >= verb.count,
+                          parts.suffix(verb.count).joined() == suffix else { continue }
+                    let head = String(han.dropLast(verb.count))
+                    let repeated = suffix == "zaiyong" &&
+                        (["然后","接着","之后","下次","以后","待会儿","等会儿"].contains(where:(left+head).hasSuffix)
+                            || ["试一次","再试","试一遍","算一遍","跑一次","重新"].contains(where:right.contains))
+                    han = head + (repeated ? "再用":verb)
+                    break
+                }
+            }
+            if options.professional && left.hasSuffix("API") {
+                if key == "jiekou" { return "接口" }
+                if key == "fanhuizhi" { return "返回值" }
+            }
             if options.contextual && !options.privateMode {
                 let local = Surroundings(left:left,right:right)
                 if let phrase = contextual.phrases[key] { return phrase }
@@ -886,9 +894,14 @@ final class Ranker {
             return nil
         }
         guard let prefix = before[best.i], let suffix = after[best.j] else { return nil }
-        guard let left = convert(prefix,left:context.left,right:best.word),
-              var right = convert(suffix,left:best.word,right:context.right) else { return nil }
-        if protectChinese && !weak && !isTechnicalWord(left+right) { return nil }
+        guard var right = convert(suffix,left:best.word,right:context.right),
+              let left = convert(prefix,left:context.left,right:best.word+right) else { return nil }
+        if protectChinese && !weak && !isTechnicalWord(left+right) {
+            // Do not admit arbitrary roman syllables (e.g. GAN in 感觉).
+            let apiContext = best.word == "API" && (["调用","这个","那个","该","访问","请求","测试","使用","开放","提供","接口"].contains(where:left.hasSuffix)
+                || ["接口","文档","密钥","调用","请求","返回","报错","服务","地址"].contains(where:right.hasPrefix))
+            guard apiContext else { return nil }
+        }
         if left.hasSuffix("用") && suffix == ["xie"] { right = "写" }
         let display = (prefix + [String(decoding:typed[best.i..<best.j],as:UTF8.self)] + suffix).joined(separator:" ")
         let choice = Choice(text:left+best.word+right,origin:best.origin,score:upper ? 148 : 132)

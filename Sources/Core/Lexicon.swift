@@ -23,7 +23,7 @@ enum Location {
     static let input = current.input
     static let center = current.center
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.8.8"
+    static let build = "1.8.9"
 }
 
 extension Character {
@@ -106,11 +106,14 @@ struct SpellingHabit: Hashable {
 }
 
 struct Options {
+    static let defaultGlassTransparency = 80
     var learning = true
     var compounds = true
     var sentences = true
     var correction = true
     var contextual = true
+    var nextPhrase = true
+    var cloudWords = false
     var professional = true
     var privateMode = false
     var punctuation = true
@@ -119,6 +122,9 @@ struct Options {
     var replacements = true
     var emoji = true
     var mathSymbols = true
+    var panelStyle = PanelStyle.glide
+    var glassTransparency = Options.defaultGlassTransparency
+    var glassFinish = GlassFinish.clear
 }
 
 struct Word: Identifiable, Hashable {
@@ -242,16 +248,33 @@ final class Lexicon {
 
     func options() -> Options {
         var values = [String:Bool]()
-        sql("SELECT name,value FROM options") { s in values[self.string(s,0)] = self.integer(s,1) != 0 }
+        var style = PanelStyle.glide
+        var transparency = Options.defaultGlassTransparency
+        var finish = GlassFinish.clear
+        sql("SELECT name,value FROM options") { s in
+            let name = self.string(s,0), value = self.integer(s,1)
+            if name == "panelStyle" { style = PanelStyle(rawValue:value) ?? .glide }
+            else if name == "glassTransparency" { transparency = value }
+            else if name == "glassFinish" { finish = GlassFinish(rawValue:value) ?? .clear }
+            else { values[name] = value != 0 }
+        }
         return Options(learning: values["learning"] ?? true, compounds: values["compounds"] ?? true,
                        sentences: values["sentences"] ?? true,
                        correction: values["correction"] ?? true, contextual: values["contextual"] ?? true,
+                       nextPhrase: values["nextPhrase"] ?? true, cloudWords: values["cloudWords"] ?? false,
                        professional: values["professional"] ?? true, privateMode: values["privateMode"] ?? false,
                        punctuation: values["punctuation"] ?? true, english: values["english"] ?? true,
                        shiftSwitch: values["shiftSwitch"] ?? true,
                        replacements: values["replacements"] ?? true,
                        emoji: values["emoji"] ?? true,
-                       mathSymbols: values["mathSymbols"] ?? true)
+                       mathSymbols: values["mathSymbols"] ?? true, panelStyle: style, glassTransparency:transparency,glassFinish:finish)
+    }
+    func setPanelStyle(_ style:PanelStyle, transparency:Int = Options.defaultGlassTransparency, finish:GlassFinish = .clear) -> Bool {
+        if style == .glass {
+            return sql("INSERT OR REPLACE INTO options VALUES('panelStyle',?),('glassTransparency',?),('glassFinish',?)",
+                       [style.rawValue,transparency,finish.rawValue])
+        }
+        return sql("INSERT OR REPLACE INTO options VALUES('panelStyle',?)", [style.rawValue])
     }
     func set(_ name: String, _ on: Bool) {
         sql("INSERT OR REPLACE INTO options VALUES(?,?)", [name, on ? 1 : 0])
@@ -419,6 +442,24 @@ final class Lexicon {
     func combined(_ code:String, now:Double) -> [PhraseLinks.Result] {
         guard code.count >= 4 else { return [] }
         return phraseLinks().matches(code,now:now)
+    }
+
+    // Reuse the same editable word pairs as normal ranking. Only surface a
+    // repeated, clearly preferred continuation, never an arbitrary sentence.
+    func likelyNext(after previous:String) -> String? {
+        guard (2...10).contains(previous.count), !Vocabulary.functionWords.contains(previous) else { return nil }
+        var matches = [(word:String,uses:Int)]()
+        sql("""
+            SELECT p.word, p.uses FROM pairs p
+            JOIN active_words a ON a.word=p.prev JOIN active_words b ON b.word=p.word
+            WHERE p.prev=? AND p.uses>=2 AND p.word<>p.prev
+            ORDER BY p.uses DESC, b.updated DESC LIMIT 2
+            """,[previous]) { row in matches.append((self.string(row,0),self.integer(row,1))) }
+        guard let best = matches.first, best.uses >= 3,
+              matches.count == 1 || best.uses >= 2*matches[1].uses,
+              (2...8).contains(best.word.count), best.word.allSatisfy(\.isHan),
+              !Vocabulary.functionWords.contains(best.word) else { return nil }
+        return best.word
     }
 
     // Search the existing word index, never the host application's document.

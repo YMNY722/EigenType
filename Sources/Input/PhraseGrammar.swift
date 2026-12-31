@@ -99,6 +99,19 @@ final class PhraseGrammar {
         add("再", "认真 好好 仔细", SpokenVerbs.repeatedActions,strength:4)
         add("正在 还在 一直在", "认真 好好 仔细",retry+" 学习 工作 看书",strength:6)
         add("在家","加班 工作 学习 办公 吃饭 睡觉 带孩子 等你 等我 还是 休息 做饭",strength:5)
+        // 家再 and 加载 sound identical. Anchor to both the location and
+        // the following action, including when the location is already committed.
+        add("到家 回家 到公司 到学校 到办公室 回去 到了 到站 下班 忙完 开完会 看完 吃完饭",
+            "再","给 跟 和 找 告诉 发 回 说 聊 讨论 处理 联系 打电话 报平安 睡觉 看 试 决定 商量 一起 过去",strength:7)
+        add("到家 回家 在家","在","厨房 客厅 卧室 书房 阳台 楼下 门口 看书 看电视 做饭",strength:6)
+        add("正在 还在 重新 需要 等待 开始 正在重新 无法 自动 点击 可以","加载",
+            "模型 数据 数据集 文件 图片 页面 网页 资源 视频 权重 配置 参数 插件 词库",strength:7)
+        add("我 你 他 她 我们 你们 现在 正 目前 还 一直",
+            "在用","这个 那个 这款 哪个 什么 哪种 什么样 的 手机 电脑 键盘 输入法 模型 软件 方法",strength:5)
+        add("我 你 我们 你们 大家 可以 要不要 能不能 试着 下次",
+            "再用","一下 一次 一遍 一会儿 一会 几次 几天",strength:6)
+        add("我 你 他 她 我们 你们","想用","这个 那个 一下 什么 哪个 这种 那种",strength:4)
+        add("你 我 我们 你们 大家","有空 方便 到家 忙完 有时间","的时候","告诉我 跟我说 给我 回我 帮我 联系我",strength:5)
         add("明天 后天 下周 下个月 下班 忙完 等会儿 等一下 之后 到时候 晚点",
             "再", "联系你 联系我 联系他 联系大家 联系我们 说吧 聊吧 见吧 确认一次 告诉你 问你")
         add("先试", "一下 一次 一遍",final:true)

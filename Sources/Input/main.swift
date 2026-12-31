@@ -12,9 +12,15 @@ let ranker = Ranker(db:lexicon,resources:resources)
 let server = IMKServer(name:Bundle.main.object(forInfoDictionaryKey:"InputMethodConnectionName") as? String,
                        bundleIdentifier:Bundle.main.bundleIdentifier!)
 let notifications = DistributedNotificationCenter.default()
+let publicWords = CloudUpdater(ranker)
+publicWords.configure()
+let requested = notifications.addObserver(forName:CloudWords.refresh,object:nil,queue:.main) { _ in
+    publicWords.refresh(force:true)
+}
 let refreshed = notifications.addObserver(forName:Location.changed,object:nil,queue:.main) { _ in
     lexicon.invalidateLinks()
     ranker.options = lexicon.options()
+    publicWords.configure()
     EigenTypeInputController.active?.settingsChanged()
 }
 // Use a separate connection and spelling index so maintenance never occupies
