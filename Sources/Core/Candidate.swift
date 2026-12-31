@@ -10,6 +10,11 @@ enum GlassFinish:Int, CaseIterable {
     var title:String { ["清透","水滴","细边"][rawValue] }
 }
 
+enum GlassProfile:Int, CaseIterable {
+    case island = 0, prism, mist, quick
+    var title:String { ["灵动","流光","柔雾","轻快"][rawValue] }
+}
+
 struct Choice {
     enum Origin { case base, correction, context, language, domain, learned, pinned, expression, completion, continuation, cloud, literal, system, radical, stroke, emoji, symbol }
     let text: String

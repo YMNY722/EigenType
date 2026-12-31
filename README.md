@@ -1,14 +1,24 @@
 <h1 align="center"><img src="docs/icon.png" width="48" height="48" alt=""> EigenType</h1>
-<p align="center"><strong>记住你常选的词，按上下文区分同音词，在长句里也能纠正误拼。</strong><br>
-macOS 拼音输入法 · 本机学习 · 离线可用 · 无需账号</p>
+<p align="center"><strong>微博、抖音、知乎、B 站的热词，打简拼就能选。</strong><br>
+macOS 拼音输入法 · 个性化记忆 · 上下文纠错 · 离线可用</p>
 
 <p align="center">
-  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.8.9/EigenType-1.8.9-macOS-arm64.dmg"><strong>下载 EigenType 1.8.9</strong></a> ·
+  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.9.0/EigenType-1.9.0-macOS-arm64.dmg"><strong>下载 EigenType 1.9.0</strong></a> ·
+  <a href="docs/guide.md#云端新词">联网热词</a> ·
   <a href="#安装与升级">安装与升级</a> ·
   <a href="docs/guide.md">使用手册</a> ·
   <a href="https://github.com/YMNY722/EigenType/releases">所有版本</a>
   <br><sub>Apple 芯片 Mac · macOS 13 及以上 · 同一账户升级保留个人词库</sub>
 </p>
+
+<p align="center">
+  <img src="docs/cloud-words.png" width="566" alt="输入 kncd，首选保留开奶茶店，第二项是带云标记的跨年穿搭"><br>
+  <sub>输入 <code>kncd</code>，按 2 选「跨年穿搭」。热榜会变，候选顺序也会因人而异。</sub>
+</p>
+
+**开启联网热词**　打开 EigenType 的「输入与设置 → 云端新词」。首次开启会补充近七天的中文热词，之后约每小时更新。全拼和简拼都能用，新词旁有 ☁︎ 标记，原来的本地首选不变。
+
+**输入内容留在 Mac 上。** 联网只下载公开榜单和词表，拼音匹配、上下文判断和个人学习都在本机完成。新用户默认关闭联网，离线也能正常打字。
 
 ## 和 Mac 自带拼音有什么不同？
 
@@ -31,17 +41,16 @@ macOS 拼音输入法 · 本机学习 · 离线可用 · 无需账号</p>
 - **长句简拼**　`wshlcfm` → 晚上回来吃饭吗。全拼和简拼也能混用，`xiaorongsy` → 消融实验。
 - **[数学与常用符号](docs/guide.md#数学符号和希腊字母)**　`lambda` → λ。打 `baifenzhi` 按 2 选 %，打 `jiantou`、`xuhao` 按 ↓ 展开箭头或带圈序号。
 - **[上屏联想](docs/guide.md#上屏联想)**　确认「白日依山尽」后，按 Tab 接上「，黄河入海流」。继续打字即可忽略。
-- **[云端新词](docs/guide.md#云端新词)**　默认关闭。在「输入与设置」中开启后下载公开词表，匹配到的新词旁有 ☁︎ 标记。拼音在本机匹配，不上传输入内容。
 
-在[候选栏动画](docs/guide.md#候选栏动画与透明度)里预览轻滑、舒展、淡映和液态玻璃。液态玻璃可调通透度和选框样式。
+在[候选栏动画](docs/guide.md#候选栏动画与透明度)里试试轻滑、舒展、淡映和液态玻璃。液态玻璃有灵动、流光、柔雾、轻快四种风格。
 
 ## 安装与升级
 
-**首次安装**　[下载磁盘映像](https://github.com/YMNY722/EigenType/releases/download/v1.8.9/EigenType-1.8.9-macOS-arm64.dmg)并打开，双击 **EigenType** → **安装到这台 Mac**，从菜单栏切换到 EigenType。
+**首次安装**　[下载磁盘映像](https://github.com/YMNY722/EigenType/releases/download/v1.9.0/EigenType-1.9.0-macOS-arm64.dmg)并打开，双击 **EigenType** → **安装到这台 Mac**，从菜单栏切换到 EigenType。
 
-**旧用户无需卸载。** 在原来的 Mac 和 macOS 用户账户下，先切换到 ABC 或苹果拼音，退出旧版设置应用。打开新版磁盘映像里的 EigenType，点击 **更新到 1.8.9**。
+**旧用户无需卸载。** 在原来的 Mac 和 macOS 用户账户下，先切换到 ABC 或苹果拼音，退出旧版设置应用。打开新版磁盘映像里的 EigenType，点击 **更新到 1.9.0**。
 
-安装程序会先备份已有记忆，再替换程序。个人词条、置顶、短码、选词偏好、误键习惯和设置继续沿用。备份失败时会停止更新。[备份与恢复说明](docs/guide.md#更新与移除)
+**升级保留个人词库。** 安装程序先备份已有记忆，再替换应用。备份失败会停止更新。个人词条、置顶、短码、选词偏好、误键习惯和联网开关继续沿用。热词缓存与个人词库分开保存。[备份与恢复说明](docs/guide.md#更新与移除)
 
 > 安装包使用本地签名，尚未通过 Apple 公证。若提示「Apple 无法验证」，请核对下载来源并参阅[首次打开说明](docs/guide.md#安装与启用)。
 

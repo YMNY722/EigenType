@@ -17,9 +17,24 @@ extension PanelStyle {
         case .glide: return "快速跟手"
         case .ripple: return "逐行弹出"
         case .dissolve: return "柔和渐变"
-        case .glass: return "磨砂透光"
+        case .glass: return "灵动伸缩 · 磨砂透光"
         }
     }
+}
+
+private extension GlassProfile {
+    var detail:String {
+        switch self {
+        case .island: return "胶囊舒展，轻轻回弹"
+        case .prism: return "边缘折光，选框随方向拉伸"
+        case .mist: return "磨砂更浓，候选柔和浮现"
+        case .quick: return "短程滑动，快速收放"
+        }
+    }
+}
+
+private enum BackdropSample:String,CaseIterable {
+    case paper = "彩色正文", wallpaper = "壁纸", plain = "纯色正文"
 }
 
 // This screen draws the input method's real layers with a small fixed sample.
@@ -51,7 +66,8 @@ private final class Trial:ObservableObject {
     @Published var dark:Bool
     @Published var transparency = Double(Options.defaultGlassTransparency)
     @Published var finish = GlassFinish.clear
-    @Published var overText = false
+    @Published var profile = GlassProfile.island
+    @Published var backdrop = BackdropSample.paper
     var percent:Int { Int(transparency.rounded()) }
     @Published var run = 0
     private var playback:Task<Void,Never>?
@@ -165,9 +181,11 @@ private final class Stage:NSView {
     func update() {
         guard let trial, bounds.width > 175, bounds.height > 100 else { return }
         canvas.glassTransparency = trial.percent
-        let fresh = lastRun != trial.run || sample != trial.sample || canvas.style != trial.style
+        let fresh = lastRun != trial.run || sample != trial.sample || canvas.style != trial.style ||
+                    canvas.glassProfile != trial.profile
         let resized = bounds.size != lastSize || lastDark != trial.dark || canvas.glassFinish != trial.finish
         canvas.glassFinish = trial.finish
+        canvas.glassProfile = trial.profile
         let first = trial.startingWord && trial.sample == .words && !trial.expanded
         let typing = first != showingFirst
         if fresh || lastDark != trial.dark {
@@ -207,8 +225,8 @@ private final class Stage:NSView {
             more:all.count>(page+1)*count,privacy:false,expanded:open,width:bounds.width-32,minWidth:0)
         let x = max(16,floor((bounds.width - 380)/2))
         let rect = CGRect(x:min(x,bounds.width-size.width-16),y:20,width:size.width,height:size.height)
-        let motion = fold ? lastFold.fold(trial.style,open:open,from:old.height,to:size.height)
-                         : typing && !fresh ? Motion.typing(trial.style,from:old,to:rect) : .instant
+        let motion = fold ? lastFold.fold(trial.style,open:open,from:old.height,to:size.height,glass:trial.profile)
+                         : typing && !fresh ? Motion.typing(trial.style,from:old,to:rect,glass:trial.profile) : .instant
         lastFold = motion
         Motion.transaction {
             if motion.seconds > 0 {
@@ -220,7 +238,7 @@ private final class Stage:NSView {
                 }
             }
             canvas.render(in:rect,from:motion.seconds > 0 ? old:rect,motion:motion,scale:window?.backingScaleFactor ?? 2)
-            if fresh { Motion.appear(canvas.surface,style:trial.style,above:false) }
+            if fresh { canvas.appear(above:false) }
             else if turn != 0 && !fold { Motion.turn(canvas.grid,style:trial.style,direction:turn.signum()) }
         }
     }
@@ -254,9 +272,10 @@ private struct Miniature:View {
         }
         .background {
             if style == .glass {
-                Capsule().strokeBorder(AngularGradient(colors:[.white,.primary.opacity(0.18),.white,
-                        .primary.opacity(0.18),.white],center:.center,angle:.degrees(-48)),lineWidth:1.25)
-                    .shadow(color:.black.opacity(0.15),radius:1,y:0.6)
+                Capsule().fill(.ultraThinMaterial)
+                    .overlay(Capsule().strokeBorder(AngularGradient(colors:[.white,.primary.opacity(0.23),.white,
+                        .primary.opacity(0.23),.white],center:.center,angle:.degrees(-48)),lineWidth:1.65))
+                    .shadow(color:.black.opacity(0.14),radius:2,y:1)
             }
         }
     }
@@ -308,9 +327,45 @@ private struct PreviewBackground:View {
     }
 }
 
+/// Paper for the preview and the editable try-out field. Only EigenType's
+/// own windows draw this colour; the floating panel uses the host material.
+struct GlassPaper:View {
+    @Environment(\.colorScheme) private var scheme
+    var body:some View {
+        let dark = scheme == .dark
+        Canvas { context,size in
+            func p(_ x:CGFloat,_ y:CGFloat) -> CGPoint { CGPoint(x:size.width*x,y:size.height*y) }
+            let apricot = dark ? Color(red:0.54,green:0.22,blue:0.14) : Color(red:1,green:0.77,blue:0.53)
+            let rose = dark ? Color(red:0.47,green:0.15,blue:0.36) : Color(red:1,green:0.56,blue:0.66)
+            let iris = dark ? Color(red:0.25,green:0.16,blue:0.56) : Color(red:0.64,green:0.57,blue:1)
+            let lagoon = dark ? Color(red:0.02,green:0.34,blue:0.36) : Color(red:0.32,green:0.86,blue:0.90)
+            let sky = dark ? Color(red:0.08,green:0.16,blue:0.36) : Color(red:0.38,green:0.62,blue:1)
+            let pearl = dark ? Color(red:0.19,green:0.28,blue:0.41) : Color(red:0.98,green:0.95,blue:0.88)
+            context.fill(Path(CGRect(origin:.zero,size:size)),with:.linearGradient(
+                Gradient(colors:[pearl,apricot,rose,iris]),startPoint:p(0,0.3),endPoint:p(0.85,0.1)))
+            func fold(_ left:CGFloat,_ a:CGPoint,_ b:CGPoint,_ right:CGFloat,_ colors:[Color]) {
+                var shape = Path()
+                shape.move(to:p(0,left))
+                shape.addCurve(to:p(1,right),control1:a,control2:b)
+                let rim = shape
+                shape.addLine(to:p(1,1)); shape.addLine(to:p(0,1)); shape.closeSubpath()
+                context.fill(shape,with:.linearGradient(Gradient(colors:colors),
+                    startPoint:p(0.07,0.32),endPoint:p(0.97,0.69)))
+                context.stroke(rim,with:.color(.white.opacity(dark ? 0.18:0.48)),lineWidth:0.8)
+            }
+            fold(0.79,p(0.48,1.07),p(0.41,-0.14),0.09,[apricot,rose,iris,sky,lagoon])
+            fold(0.31,p(0.32,-0.20),p(0.46,1.22),0.38,[lagoon,pearl,sky,iris])
+            fold(0.88,p(0.28,0.78),p(0.57,0.13),0.71,[sky,lagoon,pearl,rose])
+        }
+        .overlay((dark ? Color.black:Color.white).opacity(dark ? 0.19:0.22))
+        .allowsHitTesting(false)
+    }
+}
+
 /// A document behind the same native view used by the input method.
 /// This sample never reads the contents of the user's active application.
 private struct SampleDocument:View {
+    let colored:Bool
     var body:some View {
         VStack(alignment:.leading,spacing:10) {
             Text("实验笔记").font(.system(size:19,weight:.semibold))
@@ -321,7 +376,12 @@ private struct SampleDocument:View {
         .font(.system(size:15)).lineSpacing(5).foregroundStyle(Color.primary.opacity(0.84))
         .padding(.horizontal,17).padding(.vertical,12)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-        .background(Color(nsColor:.textBackgroundColor)).clipped().accessibilityHidden(true)
+        .background {
+            if colored { GlassPaper() } else { Color(nsColor:.textBackgroundColor) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius:12,style:.continuous))
+        .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(Color.white.opacity(0.36)))
+        .accessibilityHidden(true)
     }
 }
 
@@ -334,21 +394,27 @@ struct PanelSettings: View {
     private var inUse: Bool {
         trial.style == center.options.panelStyle &&
             (trial.style != .glass || (trial.percent == center.options.glassTransparency &&
-                                       trial.finish == center.options.glassFinish))
+                                       trial.finish == center.options.glassFinish &&
+                                       trial.profile == center.options.glassProfile))
+    }
+    private var currentTitle:String {
+        trial.style == .glass ? trial.style.title + " · " + trial.profile.title : trial.style.title
     }
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
             HStack(spacing:14) {
                 Text(SectionID.panel.rawValue).font(.system(size:23,weight:.bold))
                 Spacer()
-                Text(inUse ? "正在使用「"+trial.style.title+"」" : "预览「"+trial.style.title+"」")
+                Text(inUse ? "正在使用「"+currentTitle+"」" : "预览「"+currentTitle+"」")
                     .font(.callout).foregroundStyle(.secondary)
-                Button("应用到输入法") { center.applyPanelStyle(trial.style,transparency:trial.percent,finish:trial.finish) }
+                Button("应用到输入法") {
+                    center.applyPanelStyle(trial.style,transparency:trial.percent,finish:trial.finish,profile:trial.profile)
+                }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .disabled(inUse)
             }.frame(height:36)
             ScrollView {
-                VStack(alignment:.leading,spacing:12) {
+                VStack(alignment:.leading,spacing:9) {
                     HStack(spacing:10) {
                         ForEach(PanelStyle.allCases) { style in
                             let current = trial.style == style
@@ -356,7 +422,7 @@ struct PanelSettings: View {
                                 trial.style = style
                                 trial.replay()
                             } label:{
-                                VStack(alignment:.leading,spacing:8) {
+                                VStack(alignment:.leading,spacing:6) {
                                     HStack {
                                         Miniature(style:style)
                                         Spacer()
@@ -368,7 +434,7 @@ struct PanelSettings: View {
                                     Text(style.choiceTitle).font(.system(size:15,weight:.semibold)).padding(.top,2)
                                     Text(style.summary).font(.system(size:12)).foregroundStyle(.secondary)
                                 }
-                                .padding(12).frame(minWidth:0,maxWidth:.infinity,alignment:.leading)
+                                .padding(10).frame(minWidth:0,maxWidth:.infinity,alignment:.leading)
                                 .background(current ? jade.opacity(0.075) : Color(nsColor:.controlBackgroundColor),
                                             in:RoundedRectangle(cornerRadius:12))
                                 .overlay(RoundedRectangle(cornerRadius:12).stroke(current ? jade : Color.primary.opacity(0.13),
@@ -378,11 +444,23 @@ struct PanelSettings: View {
                                 .accessibilityAddTraits(current ? .isSelected : [])
                         }
                     }.padding(1)
-                    VStack(spacing:0) {
+                    if trial.style == .glass {
                         HStack(spacing:12) {
+                            Picker("玻璃动效",selection:$trial.profile) {
+                                ForEach(GlassProfile.allCases,id:\.self) { variant in
+                                    Text(variant.title).tag(variant)
+                                }
+                            }.pickerStyle(.segmented).labelsHidden().frame(width:274)
+                                .onChange(of:trial.profile) { _ in trial.replay() }
+                            Text(trial.profile.detail).font(.callout).foregroundStyle(.secondary)
+                            Spacer(minLength:0)
+                        }.padding(.horizontal,2)
+                    }
+                    VStack(spacing:0) {
+                        HStack(spacing:9) {
                             Picker("示例",selection:$trial.sample) {
                                 ForEach(Sample.allCases) { item in Text(item.title).tag(item) }
-                            }.pickerStyle(.segmented).labelsHidden().frame(width:272)
+                            }.pickerStyle(.segmented).labelsHidden().frame(width:232)
                             .onChange(of:trial.sample) { _ in trial.replay() }
                             Spacer()
                             if trial.style == .glass {
@@ -391,10 +469,12 @@ struct PanelSettings: View {
                                         Text(finish.title).tag(finish)
                                     }
                                 }.pickerStyle(.menu).fixedSize().help("只改变选框边缘，保留磨砂背景")
-                                Button { trial.overText.toggle() } label: {
-                                    Label(trial.overText ? "壁纸":"正文",systemImage:trial.overText ? "photo":"doc.text")
-                                        .frame(width:58)
-                                }.buttonStyle(.plain).help(trial.overText ? "在壁纸上预览":"在正文上预览")
+                                Picker("预览背景",selection:$trial.backdrop) {
+                                    ForEach(BackdropSample.allCases,id:\.self) { scene in
+                                        Text(scene.rawValue).tag(scene)
+                                    }
+                                }.pickerStyle(.menu).labelsHidden().frame(width:96)
+                                    .help("在彩色正文、壁纸和纯色正文上对照预览")
                             }
                             Button { trial.dark.toggle() } label: {
                                 Image(systemName:trial.dark ? "sun.max":"moon").frame(width:20)
@@ -410,8 +490,9 @@ struct PanelSettings: View {
                         }.padding(.horizontal,17).padding(.top,12)
                         PanelPreview(trial:trial).frame(height:276)
                             .background {
-                                if trial.style == .glass && trial.overText {
-                                    SampleDocument().padding(.vertical,8)
+                                if trial.style == .glass && trial.backdrop != .wallpaper {
+                                    SampleDocument(colored:trial.backdrop == .paper)
+                                        .padding(.horizontal,10).padding(.vertical,7)
                                 }
                             }
                         HStack(spacing:12) {
@@ -438,7 +519,7 @@ struct PanelSettings: View {
                             }
                         }.padding(.horizontal,17).padding(.bottom,12)
                     }.foregroundStyle(trial.dark ? Color.white:Color.black)
-                    .background(PreviewBackground(dark:trial.dark,glass:trial.style == .glass && !trial.overText))
+                    .background(PreviewBackground(dark:trial.dark,glass:trial.style == .glass && trial.backdrop == .wallpaper))
                     .environment(\.colorScheme,trial.dark ? .dark:.light)
                 }.padding(.horizontal,2).padding(.bottom,2)
             }
@@ -447,6 +528,7 @@ struct PanelSettings: View {
             trial.dark = theme == .dark
             trial.transparency = Double(center.options.glassTransparency)
             trial.finish = center.options.glassFinish
+            trial.profile = center.options.glassProfile
             trial.style = CommandLine.arguments.contains("--preview-glass") ? .glass : center.options.panelStyle
             trial.replay()
         }

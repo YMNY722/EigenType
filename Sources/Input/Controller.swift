@@ -127,6 +127,7 @@ final class EigenTypeInputController: IMKInputController {
         learner.boundary()
     }
     override func deactivateServer(_ sender: Any!) {
+        if Self.active === self { ModeIndicator.dismissLanguage() }
         dismissContinuation()
         sentence.end()
         if composing { commitComposition(sender) }
@@ -540,8 +541,7 @@ final class EigenTypeInputController: IMKInputController {
         decimal = false
         romanMode.toggle()
         learner.boundary()
-        let hint = ranker.options.shiftSwitch ? "英文 · 轻按 Shift 切回中文" : "英文"
-        ModeIndicator.show(romanMode ? hint : "中文",at:client())
+        ModeIndicator.show(romanMode ? "英" : "中",at:client(),language:ranker.options)
     }
 
     override func handle(_ event:NSEvent!, client sender:Any!) -> Bool {
@@ -550,6 +550,7 @@ final class EigenTypeInputController: IMKInputController {
         let flags = event.modifierFlags
         if ranker.options.shiftSwitch && shiftTap.handle(event) { toggleRoman() }
         guard event.type == .keyDown else { return false }
+        ModeIndicator.dismissLanguage()
         let modifiers = flags.intersection([.command,.option,.control,.shift])
         if let item = continuation {
             let plain = modifiers.isEmpty && !flags.contains(.capsLock)
@@ -715,30 +716,64 @@ final class EigenTypeInputController: IMKInputController {
 }
 
 enum ModeIndicator {
-    static var panel: NSPanel?
-    static func show(_ mode:String, at client:IMKTextInput?) {
-        let point = client.flatMap { InputPosition.line($0)?.origin }
+    private static var panel: NSPanel?
+    private static var languageVisible = false
+    static func dismissLanguage() {
+        guard languageVisible else { return }
         panel?.orderOut(nil)
-        let font = NSFont.systemFont(ofSize:mode.count > 2 ? 13:16,weight:.semibold)
-        let width = max(36,ceil((mode as NSString).size(withAttributes:[.font:font]).width)+20)
+        panel = nil
+        languageVisible = false
+    }
+    static func show(_ mode:String, at client:IMKTextInput?,language options:Options? = nil) {
+        let line = client.flatMap { InputPosition.line($0) }
+        let point = line?.origin
+        panel?.orderOut(nil)
+        let brief = options != nil
+        let font = NSFont.systemFont(ofSize:brief ? 13 : mode.count > 2 ? 13:16,weight:.semibold)
+        let width:CGFloat = brief ? 42:max(36,ceil((mode as NSString).size(withAttributes:[.font:font]).width)+20)
+        let height:CGFloat = brief ? 26:32
         let screen = point.flatMap { p in NSScreen.screens.first { $0.frame.contains(p) } }?.visibleFrame
             ?? NSScreen.main?.visibleFrame ?? .zero
         let p = point ?? NSPoint(x:screen.midX-width/2,y:screen.minY+90)
         let x = min(max(screen.minX+4,p.x),screen.maxX-width-4)
-        let panel = NSPanel(contentRect:NSRect(x:x,y:max(screen.minY+5,p.y-40),width:width,height:32),
+        let above = p.y-height-7 < screen.minY+4
+        let y = above ? (line?.maxY ?? p.y)+7 : p.y-height-7
+        let panel = NSPanel(contentRect:NSRect(x:x.rounded(),y:min(screen.maxY-height-4,y.rounded()),width:width,height:height),
                           styleMask:[.nonactivatingPanel,.borderless],backing:.buffered,defer:false)
-        let text = NSTextField(labelWithString:mode)
-        text.frame = NSRect(x:0,y:mode.count > 2 ? 2:5,width:width,height:22)
-        text.font = font; text.alignment = .center
-        text.textColor = .white
+        guard let host = panel.contentView else { return }
+        panel.animationBehavior = .none
         panel.isOpaque = false; panel.backgroundColor = .clear
-        panel.contentView?.wantsLayer = true
-        panel.contentView?.layer?.cornerRadius = 8
-        panel.contentView?.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.74).cgColor
-        panel.contentView?.addSubview(text)
+        host.wantsLayer = true
+        if let options {
+            GlassBadge.install(in:host,options:options,above:above)
+        } else {
+            host.layer?.cornerRadius = 8
+            host.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.74).cgColor
+        }
+        let text = NSTextField(labelWithString:mode)
+        text.font = font; text.alignment = .center
+        text.textColor = brief ? .labelColor:.white
+        let h = ceil(text.intrinsicContentSize.height)
+        text.frame = NSRect(x:0,y:floor((height-h)/2),width:width,height:h)
+        if brief { text.setAccessibilityLabel(mode == "中" ? "中文":"英文") }
+        host.addSubview(text)
         panel.level = .popUpMenu; panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = true; panel.orderFrontRegardless()
         self.panel = panel
-        DispatchQueue.main.asyncAfter(deadline:.now()+(mode.count > 2 ? 2:0.65)) { panel.orderOut(nil) }
+        languageVisible = brief
+        DispatchQueue.main.asyncAfter(deadline:.now()+(brief ? 0.44:mode.count > 2 ? 2:0.65)) {
+            guard self.panel === panel else { return }
+            func hide() {
+                guard self.panel === panel else { return }
+                panel.orderOut(nil)
+                self.panel = nil
+                languageVisible = false
+            }
+            guard brief, Motion.enabled else { hide(); return }
+            NSAnimationContext.runAnimationGroup { group in
+                group.duration = 0.11
+                panel.animator().alphaValue = 0
+            } completionHandler: { hide() }
+        }
     }
 }

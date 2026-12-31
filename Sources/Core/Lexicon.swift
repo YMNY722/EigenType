@@ -23,7 +23,7 @@ enum Location {
     static let input = current.input
     static let center = current.center
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.8.9"
+    static let build = "1.9.0"
 }
 
 extension Character {
@@ -125,6 +125,7 @@ struct Options {
     var panelStyle = PanelStyle.glide
     var glassTransparency = Options.defaultGlassTransparency
     var glassFinish = GlassFinish.clear
+    var glassProfile = GlassProfile.island
 }
 
 struct Word: Identifiable, Hashable {
@@ -251,11 +252,13 @@ final class Lexicon {
         var style = PanelStyle.glide
         var transparency = Options.defaultGlassTransparency
         var finish = GlassFinish.clear
+        var profile = GlassProfile.island
         sql("SELECT name,value FROM options") { s in
             let name = self.string(s,0), value = self.integer(s,1)
             if name == "panelStyle" { style = PanelStyle(rawValue:value) ?? .glide }
             else if name == "glassTransparency" { transparency = value }
             else if name == "glassFinish" { finish = GlassFinish(rawValue:value) ?? .clear }
+            else if name == "glassProfile" { profile = GlassProfile(rawValue:value) ?? .island }
             else { values[name] = value != 0 }
         }
         return Options(learning: values["learning"] ?? true, compounds: values["compounds"] ?? true,
@@ -267,12 +270,14 @@ final class Lexicon {
                        shiftSwitch: values["shiftSwitch"] ?? true,
                        replacements: values["replacements"] ?? true,
                        emoji: values["emoji"] ?? true,
-                       mathSymbols: values["mathSymbols"] ?? true, panelStyle: style, glassTransparency:transparency,glassFinish:finish)
+                       mathSymbols: values["mathSymbols"] ?? true, panelStyle: style, glassTransparency:transparency,
+                       glassFinish:finish,glassProfile:profile)
     }
-    func setPanelStyle(_ style:PanelStyle, transparency:Int = Options.defaultGlassTransparency, finish:GlassFinish = .clear) -> Bool {
+    func setPanelStyle(_ style:PanelStyle, transparency:Int = Options.defaultGlassTransparency,
+                       finish:GlassFinish = .clear,profile:GlassProfile = .island) -> Bool {
         if style == .glass {
-            return sql("INSERT OR REPLACE INTO options VALUES('panelStyle',?),('glassTransparency',?),('glassFinish',?)",
-                       [style.rawValue,transparency,finish.rawValue])
+            return sql("INSERT OR REPLACE INTO options VALUES('panelStyle',?),('glassTransparency',?),('glassFinish',?),('glassProfile',?)",
+                       [style.rawValue,transparency,finish.rawValue,profile.rawValue])
         }
         return sql("INSERT OR REPLACE INTO options VALUES('panelStyle',?)", [style.rawValue])
     }
@@ -463,15 +468,16 @@ final class Lexicon {
     }
 
     // Search the existing word index, never the host application's document.
-    func continuations(after prefix:String) -> [String] {
+    func continuations(after prefix:String) -> [(text:String,tentative:Bool)] {
         guard (2...10).contains(prefix.count) else { return [] }
-        var suffixes = [String]()
+        var suffixes = [(String,Bool)]()
         sql("""
-            SELECT word FROM active_words WHERE word>? AND word<? AND kind IN (1,3)
+            SELECT word,kind=3 AND uses=1 AND picks=0 AND pinned=0
+            FROM active_words WHERE word>? AND word<? AND kind IN (1,3)
             ORDER BY uses DESC, updated DESC LIMIT 12
             """,[prefix,prefix+"\u{10ffff}"]) { s in
             let suffix = String(self.string(s,0).dropFirst(prefix.count))
-            if suffix.count >= 2 { suffixes.append(suffix) }
+            if suffix.count >= 2 { suffixes.append((suffix,self.integer(s,1) != 0)) }
         }
         return suffixes
     }

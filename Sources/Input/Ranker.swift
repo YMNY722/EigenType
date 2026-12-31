@@ -13,7 +13,7 @@ final class Ranker {
     var options: Options
     var cloud = CloudWords.Index()
     private var previousToken = ""
-    private var tails: [(String,Spelling)] = []
+    private var tails: [(String,Spelling,Bool)] = []
     func endComposition() { surrounding = Surroundings(); contextual.reset() }
     func resetContext() { endComposition(); previousToken = ""; tails.removeAll() }
     var domains: [String:[Choice]] = [:]
@@ -170,12 +170,14 @@ final class Ranker {
             }
             if previousToken != previous {
                 previousToken = previous
-                tails = db.continuations(after:previous).map { ($0,Spelling($0)) }
+                tails = db.continuations(after:previous).map { ($0.text,Spelling($0.text),$0.tentative) }
             }
             if useContext && raw == letters && !previous.isEmpty {
-                for (suffix,form) in tails {
+                for (suffix,form,tentative) in tails {
                     if form.full == code || (code.count >= 2 && form.short == code) {
-                        pool.append(Choice(text:suffix,origin:.learned,score:138))
+                        // Cutting a prefix off a once-observed sentence is
+                        // weaker evidence than actively choosing the suffix.
+                        pool.append(Choice(text:suffix,origin:.learned,score:tentative ? 98:138))
                     } else if code.count >= 2 && (form.full.hasPrefix(code) || form.short.hasPrefix(code)) {
                         pool.append(Choice(text:suffix,origin:.completion,score:98))
                     }
@@ -491,9 +493,9 @@ final class Ranker {
             preedit = raw
             if code.hasPrefix("math") { more = false }
         } else if allowRepair, chineseInput, options.cloudWords, !options.privateMode,
-                  code.count >= 3, english[code] == nil, !code.hasPrefix("math"),
+                  code.count >= 3, english[code] == nil || abbreviation, !code.hasPrefix("math"),
                   !result.prefix(2).contains(where:{ $0.origin == .symbol }) {
-            cloud.merge(code,into:&result)
+            cloud.merge(code,into:&result,afterAcronym:abbreviation)
         }
         return result
     }

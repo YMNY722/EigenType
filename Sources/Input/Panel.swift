@@ -68,6 +68,7 @@ final class CandidatePanel: NSPanel {
         let old = fresh ? .zero : global(canvas.visualFrame)
         let previousTarget = target
         canvas.style = style
+        canvas.glassProfile = ranker.options.glassProfile
         canvas.glassFinish = ranker.options.glassFinish
         canvas.glassTransparency = ranker.options.glassTransparency
         let located = caret != .zero
@@ -93,8 +94,8 @@ final class CandidatePanel: NSPanel {
         owner = controller
         layoutID += 1
         let key = layoutID
-        let motion = fold ? lastFold.fold(style,open:expanded,from:old.height,to:size.height)
-                          : typing ? Motion.typing(style,from:old,to:target) : .instant
+        let motion = fold ? lastFold.fold(style,open:expanded,from:old.height,to:size.height,glass:canvas.glassProfile)
+                          : typing ? Motion.typing(style,from:old,to:target,glass:canvas.glassProfile) : .instant
         lastFold = motion
         Motion.transaction {
             // Keep the old pixels on screen until the reveal or retreat has ended.
@@ -116,7 +117,7 @@ final class CandidatePanel: NSPanel {
             }
             canvas.render(in:end,from:animated ? local(old):end,motion:motion,
                           scale:screen?.backingScaleFactor ?? 2)
-            if fresh { Motion.appear(canvas.surface,style:style,above:above) }
+            if fresh { canvas.appear(above:above) }
             if pageChange { Motion.turn(canvas.grid,style:style,direction:pageDirection) }
         }
         if fresh { orderFrontRegardless() }

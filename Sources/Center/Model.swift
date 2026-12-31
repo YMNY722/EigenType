@@ -150,8 +150,8 @@ enum SectionID: String, CaseIterable, Identifiable {
             self.options[keyPath:path] = on; self.db.set(key,on); if self.options.privateMode { self.passage = "" }; self.notify()
         })
     }
-    func applyPanelStyle(_ style:PanelStyle, transparency:Int, finish:GlassFinish) {
-        guard db.setPanelStyle(style,transparency:transparency,finish:finish) else { error = db.error ?? "未能保存候选栏设置。"; return }
+    func applyPanelStyle(_ style:PanelStyle, transparency:Int, finish:GlassFinish,profile:GlassProfile) {
+        guard db.setPanelStyle(style,transparency:transparency,finish:finish,profile:profile) else { error = db.error ?? "未能保存候选栏设置。"; return }
         options = db.options()
         notify()
     }

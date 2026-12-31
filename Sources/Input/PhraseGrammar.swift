@@ -143,7 +143,14 @@ final class PhraseGrammar {
         add("再 更", "详细 具体 清楚 简单 仔细", "解释 介绍 说明 分析 描述 看 讲 说 检查 一点 一些", strength:3)
         add("一边", retry, "一边", strength:4)
         add("一边", "笑 唱 说 哭 走 听 看 吃 跑 打字 工作 聊天 学习", final:true)
-        add("再 更", "清楚 详细 具体 简单 简洁 明确 准确 快 慢 好 早 晚 大 小 多 少", "一点 一些 些 点")
+        add("再 更",Adjustment.quality,Adjustment.amount,strength:5)
+        add(Adjustment.requests,"再 更",Adjustment.quality,strength:5,final:true)
+        add(Adjustment.requests,"再 更",Adjustment.quality,Adjustment.amount,strength:7)
+        add("在","高 低 近 远 大 小 宽 窄 明显 醒目",Adjustment.amount,"的位置 的地方 的位置上 的区域",strength:9)
+        let food = "菜 汤 口味 味道 饭 汤底 饮料 咖啡"
+        let taste = "咸 淡 甜 酸 辣 浓 热 凉"
+        add(food,"再",taste,Adjustment.amount,strength:8)
+        add(food,"能不能 可以 能否","再",taste,Adjustment.amount,strength:8)
         add("我想 想 请问 想要 能不能 可以 能", "问你 问您 问大家 问一下 请教你", "一件事 一个问题 件事 个问题 一下 这个问题 是不是 有没有 怎么 为什么")
         add("问你 问我 问他 问她 问您", "一件事 一个问题 件事 个问题 几个问题")
         add("我刚 刚 刚刚 已经 还没 没有 没", "看到 收到 发出 发了 回复 回了", "消息 你的消息 你的邮件 通知 短信 文件 链接")

@@ -1,5 +1,13 @@
 import Foundation
 
+/// A request for a degree of change. The same slots disambiguate full
+/// pinyin and mixed initials without enumerating complete sentences.
+enum Adjustment {
+    static let requests = "能不能 可以 能否 可不可以 能 能够 要不要 把它 调得 做得 显得 看起来 变得"
+    static let quality = "明显 清晰 清楚 详细 具体 简单 仔细 简洁 明确 准确 明白 清爽 直观 突出 醒目 鲜明 鲜艳 自然 柔和 透明 通透 细腻 圆润 平滑 顺滑 丝滑 流畅 连贯 稳定 舒服 美观 好看 好用 生动 真实 精致 活泼 紧凑 轻快 灵活 轻 亮 暗 深 浅 薄 厚 淡 浓 强 弱 大 小 高 低 宽 窄 快 慢 好 早 晚 多 少 近 远 短"
+    static let amount = "一点 一些 点 些 一点点 一点儿"
+}
+
 /// Reduplicate the verb in a verb-object construction. Applying this to
 /// arbitrary repeated sounds would turn 在家加班 or an ordinary name into
 /// a different word. The same inventory serves full and abbreviated input.
@@ -44,6 +52,7 @@ final class Conversation {
         let weight: Int
         let anchored: Bool
         let technical: Bool
+        let needsFullSyllable: Bool
         let minimum: Int
     }
     private var groups = [[UInt8:[Word]]]()
@@ -73,7 +82,7 @@ final class Conversation {
             return id
         }
         // Optional slots may be skipped. No products of phrases are stored.
-        func add(_ fields:String..., weight:Int = 0) {
+        func add(_ fields:String..., weight:Int = 0, needsFullSyllable:Bool = false) {
             let slots = fields.map { field -> Slot in
                 let optional = field.hasPrefix("?")
                 return Slot(group:group(optional ? String(field.dropFirst()) : field),optional:optional)
@@ -82,7 +91,8 @@ final class Conversation {
                 let tail = slots[start...]
                 let minimum = tail.reduce(0) { $0 + ($1.optional ? 0 : lengths[$1.group]) }
                 return Rule(slots:Array(tail),weight:weight+(start > 0 ? 9:0),
-                            anchored:start > 0,technical:technical,minimum:minimum)
+                            anchored:start > 0,technical:technical,needsFullSyllable:needsFullSyllable && start == 0,
+                            minimum:minimum)
             }
             let rule = makeRule(from:0)
             var letters = Set<UInt8>()
@@ -210,6 +220,10 @@ final class Conversation {
         add("?你 我 这 那 这个 那个 这到底 到底","是 究竟是 到底是","怎么回事 什么意思 什么情况 什么原因 什么问题",end)
         add(person,"?还 先","在等你 在等我 在吗 在干嘛 在做什么 在说什么 在想什么",end,weight:6)
         add(person,"?现在 正在 还在","?再 先","想一想 看一看 试一试 练习 联系 看一下 试一下 说一下 说一声","?一下 一遍 打字 钢琴 口语 英语 他 她 你 吧 吗",weight:5)
+        // Require a request, left context or a full syllable for this larger group.
+        // Bare initials such as zmxyd also have other common expansions.
+        add(person,Adjustment.requests,"再 更",Adjustment.quality,Adjustment.amount,end,weight:8)
+        add("再 更",Adjustment.quality,Adjustment.amount,end,weight:6,needsFullSyllable:true)
         add(person,request,"?再 更","详细 具体 简单 仔细 清楚 快 慢","一点 一些 点",end,weight:5)
         add("?请问 请问一下 想问一下","现在 今天 你那边","几点 几点了 什么时间 什么情况 有时间吗 有空吗",weight:6)
         let slots = "一点 两点 三点 四点 五点 六点 七点 八点 九点 十点 十一点 十二点"
@@ -376,6 +390,9 @@ final class Conversation {
                     if slot == rule.slots.count {
                         let whole = start == 0 && pos == bytes.count
                         guard split.count-spoken.count >= (rule.anchored ? 2:3), whole || aligned else { return }
+                        if rule.needsFullSyllable && !split.dropFirst(spoken.count).contains(where: {
+                            $0.utf8.count > 1 && $0 != "zh" && $0 != "ch" && $0 != "sh"
+                        }) { return }
                         let end = whole ? parts.count : start+split.count
                         if !whole && (end <= last || end > parts.count || offsets[end] != pos) { return }
                         if !whole && start == 0 && end+1 == parts.count { return }

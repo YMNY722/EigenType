@@ -162,8 +162,19 @@ private final class Line {
     }
     func move(to rect:CGRect, index:Int, offset:CGFloat, motion:Motion) {
         let entering = (lower.presentation() ?? lower).opacity < 0.015 || lower.bounds.isEmpty
-        let lift:CGFloat = motion.style == .ripple ? -13 : (motion.style == .glass ? -8 : motion.style == .glide ? -4 : 0)
-        let stagger = motion.style == .ripple ? 0.026 : (motion.style == .glass ? 0.018 : motion.style == .dissolve ? 0.014:0.011)
+        let lift:CGFloat, stagger:Double, fade:Double
+        switch motion.style {
+        case .glide: (lift,stagger,fade) = (-4,0.011,0.11)
+        case .ripple: (lift,stagger,fade) = (-13,0.026,0.17)
+        case .dissolve: (lift,stagger,fade) = (0,0.014,0.19)
+        case .glass:
+            switch motion.glass {
+            case .island: (lift,stagger,fade) = (-11,0.025,0.17)
+            case .prism:  (lift,stagger,fade) = (-14,0.031,0.19)
+            case .mist:   (lift,stagger,fade) = (-3,0.015,0.22)
+            case .quick:  (lift,stagger,fade) = (-4,0.007,0.085)
+            }
+        }
         for row in [lower,upper] {
             var source: CGRect?
             if motion.seconds > 0 && entering {
@@ -171,7 +182,6 @@ private final class Line {
                 source = rect.offsetBy(dx:0,dy:offset == 0 ? lift:offset)
             }
             motion.place(row,rect,from:source)
-            let fade = motion.style == .dissolve ? 0.19 : motion.style == .ripple ? 0.17:0.11
             motion.opacity(row,1,delay:entering ? stagger*Double(index):0,duration:fade)
         }
     }
@@ -180,6 +190,7 @@ private final class Line {
 final class CandidateView: NSView {
     var style:PanelStyle = .glide
     var glassFinish = GlassFinish.clear
+    var glassProfile = GlassProfile.island
     var glassTransparency = Options.defaultGlassTransparency {
         didSet {
             guard glassTransparency != oldValue, backdrop != nil else { return }
@@ -197,6 +208,7 @@ final class CandidateView: NSView {
     private let small = NSFont.systemFont(ofSize:11.5,weight:.medium)
     private var suggesting:Bool { values.first?.origin == .continuation }
     private var topInset:CGFloat { suggesting ? 5:35 }
+    private var titleInset:CGFloat { style == .glass ? 8:0 }
     private let rowHeight:CGFloat = 35
     static let fullHeight:CGFloat = 239
     private let columns = 5
@@ -204,6 +216,8 @@ final class CandidateView: NSView {
     let surface = CALayer()
     private let body = CALayer()
     private let edgeShadow = CALayer()
+    private let penumbra = CALayer()
+    private let outside = CALayer()
     let grid = CALayer()
     private let paper = CALayer()
     private let ink = CALayer()
@@ -239,7 +253,7 @@ final class CandidateView: NSView {
     private var rows:Int { max(1,(values.count+columns-1)/columns) }
     private var currentRows:Range<Int> { startRow..<(startRow+rows) }
     private lazy var colors = PanelColors(effectiveAppearance)
-    private var subtitle:NSColor { colors.text.withAlphaComponent(0.73) }
+    private var subtitle:NSColor { colors.text.withAlphaComponent(backdrop == nil ? 0.73:0.86) }
     var visualFrame:CGRect { (surface.presentation() ?? surface).frame }
     override var isFlipped:Bool { true }
     override func hitTest(_ point:NSPoint) -> NSView? {
@@ -252,12 +266,21 @@ final class CandidateView: NSView {
         wantsLayer = true
         layer?.addSublayer(surface)
         surface.zPosition = 1
-        edgeShadow.anchorPoint = .zero
-        edgeShadow.cornerCurve = .continuous
-        edgeShadow.shadowColor = NSColor.black.cgColor
-        edgeShadow.shadowRadius = 4
-        edgeShadow.shadowOffset = CGSize(width:0,height:1.6)
-        edgeShadow.shadowOpacity = 0.84
+        // Exclude the whole interior of the glass from the shadow. A shadow
+        // cast directly by the translucent surface also darkens the words.
+        for node in [edgeShadow,penumbra,outside] {
+            node.anchorPoint = .zero
+            node.cornerCurve = .continuous
+        }
+        penumbra.backgroundColor = NSColor.black.cgColor
+        penumbra.shadowColor = NSColor.black.cgColor
+        penumbra.shadowRadius = 8
+        penumbra.shadowOffset = CGSize(width:0,height:3.5)
+        penumbra.shadowOpacity = 1
+        outside.borderWidth = 19
+        outside.borderColor = NSColor.black.cgColor
+        edgeShadow.mask = outside
+        edgeShadow.addSublayer(penumbra)
         surface.addSublayer(edgeShadow)
         surface.addSublayer(body)
         for child in [surface,body,grid,paper,ink,focus,hoverPlate,controls,footer] { child.anchorPoint = .zero }
@@ -317,8 +340,20 @@ final class CandidateView: NSView {
         // The slider controls the wash above the material, never its blur
         // or the text. This also protects existing profiles saved at 100%.
         let amount = CGFloat(glassTransparency)/100
-        let wash = 1 - (colors.dark ? 0.76 : 0.84)*amount
-        surface.backgroundColor = background.withAlphaComponent(wash).cgColor
+        let transmission:CGFloat
+        switch glassProfile {
+        case .island: transmission = 0.91
+        case .prism: transmission = 0.96
+        case .mist: transmission = 0.83
+        case .quick: transmission = 0.87
+        }
+        // A dark panel can sit over a white document. Keep enough contrast
+        // for white text without adding the same opaque veil to light mode.
+        let dark = colors.dark
+        let wash = 1 - transmission * (dark ? 0.67:1) * amount
+        let base:CGFloat = dark ? 0.145:0.982
+        let tint = base - amount * (dark ? 0.095:0.12)
+        surface.backgroundColor = NSColor(white:tint,alpha:wash).cgColor
     }
     func prepare(spelling:String,values:[Choice],page:Int,active:Int,more:Bool,privacy:Bool,expanded:Bool,
                  width maxWidth:CGFloat,minWidth:CGFloat) -> NSSize {
@@ -333,7 +368,8 @@ final class CandidateView: NSView {
             return CGSize(width:w+100,height:42)
         }
         let count = expanded && rows > 1 ? columns : max(1,values.count)
-        let available = max(0,maxWidth-CGFloat(count)*3-12)
+        let inset:CGFloat = style == .glass ? 4:0
+        let available = max(0,maxWidth-CGFloat(count)*3-12-2*inset)
         var sizes = [CGFloat](repeating:expanded ? 70:0,count:count)
         for (index,choice) in values.enumerated() {
             let i = index % count
@@ -351,18 +387,54 @@ final class CandidateView: NSView {
         }
         for i in values.indices {
             let col = i%columns, row = i/columns
-            let x = CGFloat(6+col*3)+sizes.prefix(col).reduce(0,+)
+            let x = inset+CGFloat(6+col*3)+sizes.prefix(col).reduce(0,+)
             frames.append(CGRect(x:x,y:CGFloat(row)*rowHeight,width:sizes[col],height:32))
         }
-        let title = min(640,width(spelling,pinyinFont)+max(privacy ? 50:0,values.map{width($0.label,small)}.max() ?? 0)+123)
-        let overall = sizes.reduce(0,+)+CGFloat(9+3*count)
+        let title = min(640,width(spelling,pinyinFont)+max(privacy ? 50:0,values.map{width($0.label,small)}.max() ?? 0)+123+2*titleInset)
+        let overall = sizes.reduce(0,+)+CGFloat(9+3*count)+2*inset
         let minimum = expanded && values.contains(where: { $0.detail != nil }) ? 266.0 : 190.0
         return CGSize(width:min(maxWidth,max(overall,title,minimum,minWidth)),
-                height:topInset+rowHeight*CGFloat(rows)+(expanded ? 29:3))
+                height:topInset+rowHeight*CGFloat(rows)+(expanded ? 29:3+inset))
+    }
+
+    // Keep the material, the profile, and the text clipping path registered
+    // even on a mid-flight reversal. Never scale the actual glyphs.
+    private func shape(_ end:CGRect, from start:CGRect, radius:CGFloat, old:CGFloat, motion:Motion) {
+        motion.place(surface,end,from:start)
+        motion.round(surface,from:old,to:radius)
+        let a = CGRect(origin:.zero,size:start.size), b = CGRect(origin:.zero,size:end.size)
+        motion.place(body,b,from:a)
+        motion.round(body,from:old,to:radius)
+        if !edgeShadow.isHidden {
+            let m = outside.borderWidth
+            let outer = b.insetBy(dx:-m,dy:-m), previous = a.insetBy(dx:-m,dy:-m)
+            motion.place(edgeShadow,outer,from:previous)
+            motion.place(outside,CGRect(origin:.zero,size:outer.size),from:CGRect(origin:.zero,size:previous.size))
+            motion.place(penumbra,b.offsetBy(dx:m,dy:m),from:a.offsetBy(dx:m,dy:m))
+            motion.round(penumbra,from:old,to:radius)
+            motion.round(outside,from:old+m,to:radius+m)
+        }
+        backdrop?.place(behind:surface,from:start,radius:old,scale:scale,motion:motion)
+    }
+    func appear(above:Bool) {
+        guard Motion.enabled else { return }
+        guard style == .glass else { Motion.appear(surface,style:style,above:above); return }
+        let end = surface.frame
+        let restrained = glassProfile == .mist || glassProfile == .quick
+        let dy:CGFloat = suggesting || restrained ? 4:8
+        let dx:CGFloat = min(restrained ? 10:28,end.width*0.08)
+        let start = CGRect(x:end.minX,y:end.minY+(above ? dy:0),width:end.width-dx,height:end.height-dy)
+        let entrance = Motion(seconds:glassProfile.timing.enter,style:.glass,glass:glassProfile)
+        shape(end,from:start,radius:surface.cornerRadius,old:min(start.height/2,surface.cornerRadius),motion:entrance)
+        if !suggesting {
+            entrance.place(controls,controls.frame,from:controls.frame.offsetBy(dx:-dx,dy:0))
+        }
+        Motion.appear(body,style:style,above:above,glass:glassProfile)
     }
     func render(in rect:CGRect, from start:CGRect, motion:Motion, scale:CGFloat) {
         self.scale = scale
         surface.removeAnimation(forKey:"appear")
+        body.removeAnimation(forKey:"appear")
         grid.removeAnimation(forKey:"transition")
         grid.removeAnimation(forKey:"page")
         colors = PanelColors(effectiveAppearance)
@@ -370,11 +442,13 @@ final class CandidateView: NSView {
         let glass = style == .glass
         let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ||
                     NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let radius:CGFloat = glass ? 22 : (style == .ripple ? 18 : (style == .dissolve ? 10:13))
+        let oldRadius = (surface.presentation() ?? surface).cornerRadius
+        let radius:CGFloat = glass ? min(glassProfile.radius(expanded:expanded),rect.height/2)
+                                  : (style == .ripple ? 18 : (style == .dissolve ? 10:13))
         if glass && !solid {
-            if backdrop?.dark != dark {
+            if backdrop?.dark != dark || backdrop?.profile != glassProfile {
                 backdrop?.remove()
-                backdrop = GlassBackdrop(in:self,radius:radius,dark:dark)
+                backdrop = GlassBackdrop(in:self,radius:radius,dark:dark,profile:glassProfile)
             }
         } else if let old = backdrop {
             old.remove()
@@ -385,28 +459,14 @@ final class CandidateView: NSView {
         // Keep the shadow at the perimeter and the glyphs sharp.
         surface.shadowOpacity = translucent ? 0:(dark ? 0.46:0.24)
         edgeShadow.isHidden = !translucent
-        if translucent {
-            edgeShadow.cornerRadius = radius
-            edgeShadow.borderWidth = 1.25
-            edgeShadow.borderColor = NSColor.black.withAlphaComponent(dark ? 0.18:0.115).cgColor
-            motion.place(edgeShadow,CGRect(origin:.zero,size:rect.size),from:CGRect(origin:.zero,size:start.size))
-        }
-        surface.cornerRadius = radius
-        body.cornerRadius = radius
+        edgeShadow.opacity = dark ? 0.37 : 0.21
+        if glassProfile == .quick { edgeShadow.opacity *= 0.73 }
         focus.cornerRadius = style == .ripple || glass ? 16:8
         hoverPlate.cornerRadius = focus.cornerRadius
         body.borderWidth = 1/scale
         let rim = translucent ? NSColor.white.withAlphaComponent(dark ? 0.20:0.36) :
                                 colors.text.withAlphaComponent(dark ? 0.19:0.15)
         body.borderColor = rim.cgColor
-        body.removeAnimation(forKey:"rim")
-        if translucent && motion.seconds > 0 {
-            let light = CABasicAnimation(keyPath:"borderColor")
-            light.fromValue = NSColor.white.withAlphaComponent(0.96).cgColor
-            light.toValue = rim.cgColor
-            light.duration = motion.seconds
-            body.add(light,forKey:"rim")
-        }
         hoverPlate.backgroundColor = (glass ? NSColor.white.withAlphaComponent(dark ? 0.09:0.25)
                                               : colors.accent.withAlphaComponent(0.13)).cgColor
         hoverPlate.isHidden = true
@@ -415,10 +475,8 @@ final class CandidateView: NSView {
         paper.zPosition = glass ? 1:0
         ink.isHidden = singleInk
         lens.reflection.isHidden = !glass
-        if glass { lens.configure(dark:dark,scale:scale,solid:solid,finish:glassFinish) }
-        motion.place(surface,rect,from:start)
-        backdrop?.place(behind:surface,from:start,motion:motion)
-        motion.place(body,CGRect(origin:.zero,size:rect.size),from:CGRect(origin:.zero,size:start.size))
+        if glass { lens.configure(dark:dark,scale:scale,solid:solid,finish:glassFinish,profile:glassProfile) }
+        shape(rect,from:start,radius:radius,old:oldRadius,motion:motion)
 
         let gridHeight = CGFloat(rows)*rowHeight
         let newGrid = CGRect(x:0,y:topInset,width:rect.width,height:gridHeight)
@@ -498,7 +556,7 @@ final class CandidateView: NSView {
         }
         pinyin.set(spelling,pinyinFont,colors.text.withAlphaComponent(0.91),scale:scale)
         controls.masksToBounds = false
-        motion.place(controls,CGRect(x:rect.width-92,y:0,width:92,height:topInset))
+        motion.place(controls,CGRect(x:rect.width-92-titleInset,y:0,width:92,height:topInset))
         motion.disclose(disclosure,open:expanded)
         for arrow in [left,right,disclosure] { arrow.contentsScale = scale }
         counter.set(String(page+1),Self.indexFont,subtitle,scale:scale)
@@ -538,7 +596,7 @@ final class CandidateView: NSView {
         caption.set(label,small,subtitle,scale:scale)
         let captionWidth = width(label,small)
         caption.node.frame = CGRect(x:-2-captionWidth,y:9,width:captionWidth+2,height:18)
-        motion.place(pinyin.node,CGRect(x:13,y:6,width:max(0,body.bounds.width-114-captionWidth),height:25))
+        motion.place(pinyin.node,CGRect(x:13+titleInset,y:6,width:max(0,body.bounds.width-114-captionWidth-2*titleInset),height:25))
         let dim = colors.text.withAlphaComponent(0.24)
         left.strokeColor = (page > 0 || active > 0 ? subtitle:dim).cgColor
         right.strokeColor = (more || active+1 < values.count ? subtitle:dim).cgColor
@@ -551,9 +609,9 @@ final class CandidateView: NSView {
         hint.set(long ? values[i].text : (detail ?? "方向键移动   ·   空格确认   ·   Esc 收起"),small,subtitle,scale:scale)
         let showPages = (page > 0 || more) && footer.bounds.width > 325
         pageHint.set(showPages ? "− / = 翻页" : "",small,subtitle,scale:scale)
-        hint.node.frame = CGRect(x:13,y:0,width:footer.bounds.width-(showPages ? 98:26),height:19)
+        hint.node.frame = CGRect(x:13+titleInset,y:0,width:footer.bounds.width-(showPages ? 98:26)-2*titleInset,height:19)
         pageHint.node.alignmentMode = .right
-        pageHint.node.frame = CGRect(x:footer.bounds.width-87,y:0,width:73,height:19)
+        pageHint.node.frame = CGRect(x:footer.bounds.width-87-titleInset,y:0,width:73,height:19)
     }
     func settle(in rect:CGRect) {
         surface.frame = rect
@@ -576,14 +634,14 @@ final class CandidateView: NSView {
         lastMove = 0
         hover = nil
         lastScroll = 0
-        for l in [surface,body,edgeShadow,grid,controls,footer,focus,hoverPlate,disclosure] { l.removeAllAnimations() }
+        for l in [surface,body,edgeShadow,penumbra,outside,grid,controls,footer,focus,hoverPlate,disclosure] { l.removeAllAnimations() }
         for item in [pinyin,caption,hint] { item.node.string = nil }
     }
     func select(_ index:Int) -> Bool {
         guard frames.indices.contains(index) else { return false }
         let old = active
         let now = CACurrentMediaTime()
-        let slide = Motion.selection(style,interval:now-lastMove)
+        let slide = Motion.selection(style,interval:now-lastMove,glass:glassProfile)
         lastMove = now
         active = index
         hover = nil
@@ -651,8 +709,8 @@ final class CandidateView: NSView {
         }
         guard CGRect(origin:.zero,size:visualFrame.size).contains(p) else { return }
         if let i = item(p) { onPick?(i) }
-        else if p.y < topInset && p.x >= w-26 { onExpand?() }
-        else if p.y < topInset && p.x > w-89 { onStep?(p.x < w-56 ? -1:1) }
+        else if p.y < topInset && p.x >= w-26-titleInset { onExpand?() }
+        else if p.y < topInset && p.x > w-89-titleInset { onStep?(p.x < w-56-titleInset ? -1:1) }
     }
     override func scrollWheel(with event:NSEvent) {
         guard !suggesting else { return }

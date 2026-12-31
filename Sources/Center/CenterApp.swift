@@ -162,6 +162,7 @@ struct GeneralView: View {
     @EnvironmentObject var center:Center
     @State var sample = ""
     @FocusState private var typing:Bool
+    private var glass:Bool { center.options.panelStyle == .glass }
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:15) {
@@ -177,9 +178,12 @@ struct GeneralView: View {
                         .font(.system(size:12.5)).foregroundStyle(.secondary)
                     TextField("在这里试打，空格确认选词",text:$sample)
                         .textFieldStyle(.plain).font(.system(size:16)).padding(12)
-                        .background(Color(nsColor:.textBackgroundColor),in:RoundedRectangle(cornerRadius:8))
-                        .overlay(RoundedRectangle(cornerRadius:8).stroke(jade.opacity(typing ? 0.6:0.18)))
                         .focused($typing)
+                        .background(Color(nsColor:.textBackgroundColor).opacity(glass ? 0.32:1))
+                        .padding(.bottom,glass && typing ? 90:0)
+                        .background { if glass { GlassPaper() } }
+                        .clipShape(RoundedRectangle(cornerRadius:10))
+                        .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(jade.opacity(typing ? 0.6:0.18)))
                 }.padding(16).background(jade.opacity(0.075),in:RoundedRectangle(cornerRadius:13))
                 .onChange(of:center.status) { st in if st == .selected { typing = true } }
                 Text("个性化").font(.headline).padding(.top,1)
@@ -201,7 +205,7 @@ struct GeneralView: View {
                     SettingRow("上屏联想","确认诗句、常用搭配后，按 Tab 或点选接写。继续打字或按 Esc 忽略。",center.bind("nextPhrase",\.nextPhrase))
                         .disabled(center.options.privateMode)
                     Divider()
-                    SettingRow("云端新词","从 GitHub 下载公开热榜和词表。拼音在本机匹配，不上传输入内容。新词旁显示 ☁︎。",center.bind("cloudWords",\.cloudWords))
+                    SettingRow("云端新词","每小时更新微博、抖音、知乎和 B 站热词。带 ☁︎ 的候选在本机匹配，不上传输入内容。",center.bind("cloudWords",\.cloudWords))
                         .disabled(center.options.privateMode)
                     if center.options.cloudWords && !center.options.privateMode {
                         HStack {
