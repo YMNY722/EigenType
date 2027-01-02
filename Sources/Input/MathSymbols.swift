@@ -1,7 +1,7 @@
 import Foundation
 
-/// Only exact single names can become a default. Prefix search is limited
-/// to explicit math queries and leaves the original text selectable.
+/// Plain typos keep the original first choice. An explicit math query can
+/// also recover very short names that overlap with ordinary pinyin.
 enum MathSymbols {
     private static let alphabet = "αβγδεζηθικλμνξοπρστυφχψω"
     private static let greek = alphabet + alphabet.uppercased()
@@ -11,9 +11,9 @@ enum MathSymbols {
         var tips = [Character:String]()
         var palettes = Set<String>()
     }
+    private static let letters = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split(separator:" ").map(String.init)
     private static let index:Index = {
         var catalog = Index()
-        let letters = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split(separator:" ")
         let variants: [Character:String] = ["ε":"ϵ","θ":"ϑ","κ":"ϰ","π":"ϖ","ρ":"ϱ","σ":"ς","φ":"ϕ"]
         for (name,letter) in zip(letters,alphabet) {
             let form = String(letter) + letter.uppercased() + (variants[letter] ?? "")
@@ -38,30 +38,34 @@ enum MathSymbols {
             add(keys,symbols,label)
             catalog.palettes.formUnion(keys.split(separator:" ").map(String.init))
         }
-        add("aerfa", "αΑ")
+        add("aerfa alfa arfa", "αΑ")
         add("beita", "βΒ")
         add("gama jiama", "γΓ")
         add("deerta", "δΔ")
-        add("epuxilong yipuxilong", "εΕϵ")
+        add("eps epsil eplison episilon epsilion epuxilong yipuxilong yipusilong yibusilong", "εΕϵ")
         add("jieta", "ζΖ")
         add("yita", "ηΗ")
-        add("xita", "θΘ")
-        add("yueta", "ιΙ")
+        add("xita sita teta", "θΘϑ")
+        add("yueta yota aiota", "ιΙ")
         add("kapa", "κΚϰ")
-        add("lamuda lanmuda lanbuda lamubuda", "λΛ")
+        add("lamda lamuda lanmuda lanbuda lamubuda", "λΛ")
         add("miu", "μΜ")
+        add("niu", "νΝ")
+        add("oumikerong oumikelong", "οΟ")
         add("kesai kexi", "ξΞ")
         add("rou", "ρΡϱ")
-        add("xigema", "σΣ")
+        add("xigema sigema", "σΣς")
         add("tao", "τΤ")
-        add("fei", "φΦϕ")
-        add("pusai", "ψΨ")
-        add("oumijia oumiga", "ωΩ")
+        add("yupuxilong youpuxilong", "υΥ")
+        add("fei fai", "φΦϕ")
+        add("kai", "χΧ")
+        add("pusai puxi", "ψΨ")
+        add("oumijia oumiga oumeijia oumeiga aomijia omiga", "ωΩ")
         add("pai yuanzhoulv", "πΠ")
-        add("sqrt root genhao kaifang", "√∛∜", "根号")
+        add("sqrt root squareroot genhao kaifang", "√∛∜", "根号")
         add("cbrt lifanggen", "∛", "立方根")
         add("fourthroot", "∜", "四次方根")
-        add("sum qiuhe leihe", "∑Σ", "求和")
+        add("sum summation qiuhe leihe", "∑Σ", "求和")
         add("prod product liancheng", "∏Π", "连乘")
         add("int integral jifen", "∫∬∭∮", "积分")
         add("iint erchongjifen", "∬", "二重积分")
@@ -70,19 +74,19 @@ enum MathSymbols {
         add("partial piandao piandaoshu pianweifen", "∂", "偏导")
         add("nabla gradient tidu", "∇", "梯度")
         add("increment zengliang", "∆", "增量")
-        add("infty infinity wuqiong wuqiongda", "∞", "无穷大")
-        add("approx yuedengyu yuedeng", "≈≃≅", "约等于")
+        add("infty infinity infinite wuqiong wuqiongda", "∞", "无穷大")
+        add("approx approxeq approximately yuedengyu yuedeng", "≈≃≅", "约等于")
         add("simeq", "≃", "渐近相等")
         add("cong", "≅", "全等")
-        add("neq ne budengyu budeng", "≠", "不等于")
-        add("leq le xiaoyudengyu", "≤", "小于等于")
-        add("geq ge dayudengyu", "≥", "大于等于")
+        add("neq ne notequal budengyu budeng", "≠", "不等于")
+        add("leq le lessequal xiaoyudengyu", "≤", "小于等于")
+        add("geq ge greaterequal dayudengyu", "≥", "大于等于")
         add("equiv hengdengyu", "≡", "恒等于")
         add("coloneqq dingyiwei", "≔", "定义为")
         add("pm plusminus zhengfu", "±∓", "正负号")
         add("mp minusplus fuzheng", "∓", "负正号")
-        add("times chenghao", "×·", "乘号")
-        add("div chuhao", "÷", "除号")
+        add("times multiply chenghao", "×·", "乘号")
+        add("div divide chuhao", "÷", "除号")
         add("cdot diancheng", "·⋅", "点乘")
         add("dot", "⋅", "点乘")
         add("otimes tensor zhangliangji", "⊗", "张量积")
@@ -169,13 +173,14 @@ enum MathSymbols {
     private static let direct = Set("alpha beta gamma delta epsilon zeta theta iota kappa lambda omicron sigma upsilon phi psi omega sqrt infty neq leq geq approx nabla forall emptyset subseteq notin otimes oplus".split(separator:" ").map(String.init))
     private static let prefixOnly = Set("""
         ne le ge in du to pm jiao suoyi yinwei ziji real integer natural complex tensor shishu zhengshu fushu
-        gama jiama zhihe ni contains dot cong mp fuzheng yita yueta rou tao fei kexi miu jieta logic luoji calculus
+        niu kai fai jiama zhihe ni contains dot cong mp fuzheng yita yueta rou tao fei kexi miu jieta logic luoji calculus
         """.split(whereSeparator:\.isWhitespace).map(String.init))
 
     private static func search(_ name:String) -> String? {
         guard name.count >= 2 else { return nil }
         let matches = index.glyphs.keys.filter { $0.hasPrefix(name) }.sorted {
-            ($0.count,$0) < ($1.count,$1)
+            let left = letters.contains($0), right = letters.contains($1)
+            return left != right ? left : ($0.count,$0) < ($1.count,$1)
         }
         var seen = Set<Character>()
         let forms = matches.compactMap { index.glyphs[$0] }
@@ -184,16 +189,90 @@ enum MathSymbols {
         return hits.isEmpty ? nil : String(hits)
     }
 
-    static func merge(_ key:String, into choices:inout [Choice]) -> Bool {
+    // Index deletions once instead of generating every possible extra or
+    // substituted letter. A shared deletion at the same offset is a substitution.
+    private struct Deletion {
+        let name:String
+        let position:Int
+    }
+    private static func removing(_ bytes:[UInt8], _ i:Int) -> String {
+        String(decoding:bytes[..<i] + bytes[(i+1)...],as:UTF8.self)
+    }
+    private static let deletions:[String:[Deletion]] = {
+        var result = [String:[Deletion]]()
+        for name in index.glyphs.keys.sorted() {
+            let bytes = Array(name.utf8)
+            for i in bytes.indices {
+                result[removing(bytes,i),default:[]].append(Deletion(name:name,position:i))
+            }
+        }
+        return result
+    }()
+    private static let maxLength = index.glyphs.keys.map { $0.utf8.count }.max() ?? 0
+
+    private static func nearby(_ name:String, explicit:Bool, knownWord:Bool) -> String? {
+        guard ((explicit ? 2 : 3)...(maxLength+1)).contains(name.utf8.count) else { return nil }
+        var bytes = Array(name.utf8)
+        var scores = [String:Int]()
+        func consider(_ target:String, _ cost:Int) {
+            guard index.glyphs[target] != nil else { return }
+            if !explicit {
+                // Do not turn everyday syllables, initials or English words into
+                // short math commands. Require math for the ambiguous cases.
+                guard !prefixOnly.contains(target) else { return }
+                let isGreek = letters.contains(target)
+                if target.utf8.count < 4 {
+                    // For short names, only suggest a swap or extra letter.
+                    guard isGreek, !knownWord, cost < 2 else { return }
+                }
+                if knownWord && (bytes.count == 3 || (!isGreek && cost > 0)) { return }
+            }
+            let score = cost + (name.first == target.first ? 0:1)
+            scores[target] = min(scores[target] ?? Int.max,score)
+        }
+        for hit in deletions[name] ?? [] { consider(hit.name,1) }
+        for i in bytes.indices {
+            let shorter = removing(bytes,i)
+            let duplicate = i > 0 && bytes[i-1] == bytes[i]
+            consider(shorter,duplicate ? 0:1)
+            for hit in deletions[shorter] ?? [] where hit.position == i { consider(hit.name,2) }
+            if i+1 < bytes.count && bytes[i] != bytes[i+1] {
+                bytes.swapAt(i,i+1)
+                consider(String(decoding:bytes,as:UTF8.self),0)
+                bytes.swapAt(i,i+1)
+            }
+        }
+        guard let best = scores.values.min() else { return nil }
+        let names = scores.keys.filter { scores[$0] == best }.sorted()
+        // If a missing letter leaves multiple readings (e.g. psilon),
+        // show their lowercase forms together before uppercase and variants.
+        let forms = names.compactMap { index.glyphs[$0] }
+        var seen = Set<Character>()
+        let first = forms.compactMap(\.first).filter { seen.insert($0).inserted }
+        let rest = forms.flatMap { $0.dropFirst() }.filter { seen.insert($0).inserted }
+        return String(first + rest)
+    }
+
+    static func merge(_ key:String, into choices:inout [Choice], knownWord:Bool = false) -> Bool {
         let prefixed = key.hasPrefix("math")
         let name = prefixed ? String(key.dropFirst(4)) : key
         if !prefixed && prefixOnly.contains(name) { return false }
         let exact = key == "math" ? common + greek : index.glyphs[name]
-        guard let glyphs = exact ?? (prefixed ? search(name) : nil) else { return false }
+        // Keep short prefix browsing (mathsi → sigma, mathlam → lambda).
+        let completion = prefixed && exact == nil ? search(name) : nil
+        let close = exact == nil && (completion == nil || name.utf8.count > 3)
+            ? nearby(name,explicit:prefixed,knownWord:knownWord) : nil
+        guard let glyphs = exact ?? close ?? completion else { return false }
         let symbols = glyphs.map { Choice(text:String($0),origin:.symbol,detail:index.tips[$0]) }
         choices.removeAll { $0.text.count == 1 && glyphs.contains($0.text) }
         guard prefixed || direct.contains(name) else {
-            if index.palettes.contains(name) {
+            if close != nil {
+                let position = min(knownWord ? 3:1,choices.count)
+                choices.insert(contentsOf:symbols.prefix(5-position),at:position)
+                choices.append(contentsOf:symbols.dropFirst(5-position))
+                return false
+            }
+            if index.palettes.contains(name) || glyphs.first.map(greek.contains) == true {
                 choices.insert(contentsOf:symbols,at:min(1,choices.count))
                 return false
             }
@@ -203,7 +282,7 @@ enum MathSymbols {
         }
         let keep = choices.prefix(1).filter { [.system,.pinned,.learned,.expression,.domain].contains($0.origin) }
         let literal = keep.first?.text == key ? [] : [Choice(text:key,origin:.literal)]
-        let browse = key == "math" || exact == nil
+        let browse = key == "math" || (exact == nil && close == nil)
         let head = keep + (browse ? literal + symbols : symbols + literal)
         choices = prefixed ? head : head + choices.filter { $0.text != key && $0.text != keep.first?.text }
         return true

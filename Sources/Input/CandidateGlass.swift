@@ -10,6 +10,7 @@ final class GlassBackdrop {
     }
     private let view = Backing(frame:.zero)
     private let aperture = CALayer()
+    private let material:NSView
     private let bevel = CAGradientLayer()
     private let outline = CALayer()
     private let rim = CAGradientLayer()
@@ -41,7 +42,6 @@ final class GlassBackdrop {
         self.dark = dark
         self.profile = profile
         self.radius = radius
-        let material:NSView
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView(frame:.zero)
@@ -49,13 +49,14 @@ final class GlassBackdrop {
             // The small language badge needs a denser material behind its glyph.
             glass.style = badge ? .regular:.clear
             glass.tintColor = nil
-            glass.cornerRadius = min(radius,25)
+            glass.cornerRadius = radius
             glass.contentView = NSView(frame:.zero)
-            // Clear glass may reduce diffusion when the window gains focus.
-            // Scatter the material beneath the grain, never the glyphs or rim.
-            if !badge, let blur = CIFilter(name:"CIGaussianBlur") {
-                blur.setValue(profile == .mist ? 14:10,forKey:kCIInputRadiusKey)
+            // Keep the native refracting shoulder visible. Only the inner
+            // reading area of the matte profile gets extra diffusion.
+            if !badge && profile == .mist, let blur = CIFilter(name:"CIGaussianBlur") {
+                blur.setValue(4,forKey:kCIInputRadiusKey)
                 frost.backgroundFilters = [blur]
+                frost.masksToBounds = true
             }
             material = glass
         } else {
@@ -86,7 +87,7 @@ final class GlassBackdrop {
         view.layer?.addSublayer(frost)
         grain.contents = Self.texture
         grain.contentsGravity = .topLeft
-        grain.opacity = profile == .mist ? 0.068 : dark ? 0.052:0.056
+        grain.opacity = profile == .mist ? 0.041 : 0.018
         grain.zPosition = 1
         view.layer?.addSublayer(grain)
 
@@ -132,8 +133,8 @@ final class GlassBackdrop {
         // A white page has very little colour to refract. Add a restrained
         // split reflection just inside the rim, never to the selection.
         if profile == .island || profile == .prism {
-            let strength:CGFloat = profile == .prism ? 0.38:0.24
-            frost.opacity = 0.54
+            let strength:CGFloat = profile == .prism ? 0.26:0.12
+            frost.opacity = 0.32
             gleam.opacity = 0.78
             let cool = NSColor(srgbRed:0.25,green:0.65,blue:0.73,alpha:strength).cgColor
             let warm = NSColor(srgbRed:0.97,green:0.61,blue:0.33,alpha:strength).cgColor
@@ -210,20 +211,22 @@ final class GlassBackdrop {
         layout(start:origin,end:destination,from:old,motion:motion)
     }
     private func layout(start:CGRect,end:CGRect,from old:CGFloat,motion:Motion) {
-        // Sample the backing once at the swept size. Animate its opaque
-        // aperture and reflections in the exact transaction as the glyphs.
-        // Reading the previous display frame here produces a second rim.
-        // Keep the same allowance at rest so that the native rim cannot
-        // jump back into view on the final frame of the spring.
-        let outer = start.union(end).insetBy(dx:-4,dy:-4)
+        // Match the native glass edge to the visible outline. Clipping a
+        // larger glass view hides precisely the part that bends the backdrop.
+        let outer = start.union(end)
         view.frame = outer
+        material.frame = view.bounds
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), let glass = material as? NSGlassEffectView {
+            glass.cornerRadius = radius
+        }
+        #endif
         let from = start.offsetBy(dx:-outer.minX,dy:-outer.minY)
         let to = end.offsetBy(dx:-outer.minX,dy:-outer.minY)
         for layer in [aperture,grain,gleam,rim,bevel] { motion.place(layer,to,from:from) }
-        // Provide a little extra sampling area on the sides of the first
-        // and last columns. The common aperture clips the result.
-        let pad:CGFloat = frost.backgroundFilters == nil ? 0:12
-        motion.place(frost,to.insetBy(dx:-pad,dy:0),from:from.insetBy(dx:-pad,dy:0))
+        let inset:CGFloat = frost.backgroundFilters == nil ? 0:9
+        frost.cornerRadius = max(0,radius-inset)
+        motion.place(frost,to.insetBy(dx:inset,dy:inset),from:from.insetBy(dx:inset,dy:inset))
         for layer in [aperture,rimMask,outline] { motion.round(layer,from:old,to:radius) }
         for mask in [rimMask,outline] {
             motion.place(mask,CGRect(origin:.zero,size:to.size),from:CGRect(origin:.zero,size:from.size))
@@ -249,7 +252,7 @@ final class GlassBackdrop {
     }
     func finish(at rect:CGRect? = nil) {
         destination = rect ?? destination
-        if view.frame != destination.insetBy(dx:-4,dy:-4) {
+        if view.frame != destination {
             layout(start:destination,end:destination,from:radius,motion:.instant)
         }
     }
@@ -332,6 +335,44 @@ final class GlassLens {
         reflection.addSublayer(edge)
         grid.addSublayer(reflection)
     }
+    // Sample the material below the selection, before the text layer is
+    // composited. The rounded edge bends along its local normal; the flat
+    // centre has zero displacement. No screen capture or display timer.
+    private var lensSize = CGSize.zero
+    private var depth:CGFloat = 0
+    private func refract(_ size:CGSize) {
+        guard size != lensSize else { return }
+        lensSize = size
+        guard depth > 0, size.width > 0, size.height > 0,
+              let filter = CIFilter(name:"CIDisplacementDistortion") else {
+            reflection.backgroundFilters = nil
+            return
+        }
+        let w = Int(ceil(size.width)), h = Int(ceil(size.height))
+        let r = min(reflection.cornerRadius, size.height/2, size.width/2)
+        var map = [UInt8](repeating:128,count:w*h*4)
+        for y in 0..<h {
+            let dy = CGFloat(y)+0.5-size.height/2
+            for x in 0..<w {
+                let dx = CGFloat(x)+0.5-size.width/2
+                let nx = max(0,abs(dx)-size.width/2+r)
+                let ny = max(0,abs(dy)-size.height/2+r)
+                let length = hypot(nx,ny)
+                let t = (r-length)/min(9,r)
+                let i = (y*w+x)*4
+                map[i+3] = 255
+                guard length > 0, t >= 0, t < 1 else { continue }
+                let strength = 122 * (1-t) * (1-t) / length
+                map[i] = UInt8(128 + (dx < 0 ? 1 : -1)*nx*strength)
+                map[i+1] = UInt8(128 + (dy < 0 ? 1 : -1)*ny*strength)
+            }
+        }
+        let field = CIImage(bitmapData:Data(map),bytesPerRow:w*4,size:CGSize(width:w,height:h),
+                            format:.RGBA8,colorSpace:nil)
+        filter.setValue(field,forKey:"inputDisplacementImage")
+        filter.setValue(depth,forKey:kCIInputScaleKey)
+        reflection.backgroundFilters = [filter]
+    }
     func configure(dark:Bool,scale:CGFloat,solid:Bool,finish:GlassFinish,profile:GlassProfile) {
         func shine(_ alpha:CGFloat) -> CGColor { NSColor.white.withAlphaComponent(alpha).cgColor }
         func shade(_ alpha:CGFloat) -> CGColor { NSColor.black.withAlphaComponent(alpha).cgColor }
@@ -340,6 +381,8 @@ final class GlassLens {
         let thin = finish == .hairline
         let deep = finish == .drop
         for layer in [reflection,edge,ring] { layer.cornerRadius = profile == .quick ? 11:16 }
+        let displacement:CGFloat = solid || thin ? 0 : deep ? 14 : profile == .prism ? 12 : 9
+        if depth != displacement { depth = displacement; lensSize = .zero }
         reflection.shadowOpacity = thin ? 0 : deep ? 0.28 : 0.22
         reflection.shadowRadius = deep ? 2.4 : 1.7
         reflection.borderColor = dark ? shine(solid ? 0.78:0.43) : shade(solid ? 0.68:0.26)
@@ -353,6 +396,7 @@ final class GlassLens {
                        shine(0.52),low,shine(0.49),shine(1)]
     }
     func place(at end:CGRect, motion:Motion, selecting:Bool) {
+        refract(end.size)
         let visible = reflection.presentation() ?? reflection
         let from = visible.frame
         let specular = visible.startPoint

@@ -30,3 +30,6 @@ MARISA            marisa-trie.txt  https://github.com/s-yata/marisa-trie
 OpenCC            opencc.txt       https://github.com/BYVoid/OpenCC
 RapidJSON         rapidjson.txt    https://github.com/Tencent/rapidjson
 yaml-cpp          yaml-cpp.txt     https://github.com/jbeder/yaml-cpp
+
+poetry.tsv: simplified clause pairs from 唐诗三百首 and 宋词三百首,
+https://github.com/chinese-poetry/chinese-poetry (MIT, see chinese-poetry.txt).

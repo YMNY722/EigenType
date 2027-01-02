@@ -489,7 +489,7 @@ final class Ranker {
                 preedit = raw
             }
         }
-        if allowRepair, chineseInput, options.mathSymbols, MathSymbols.merge(code,into:&result) {
+        if allowRepair, chineseInput, options.mathSymbols, MathSymbols.merge(code,into:&result,knownWord:spelled || english[code] != nil) {
             preedit = raw
             if code.hasPrefix("math") { more = false }
         } else if allowRepair, chineseInput, options.cloudWords, !options.privateMode,

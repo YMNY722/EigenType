@@ -23,7 +23,7 @@ enum Location {
     static let input = current.input
     static let center = current.center
     static let changed = Notification.Name("com.ymny722.zhici.dictionaryUpdated")
-    static let build = "1.9.0"
+    static let build = "1.9.3"
 }
 
 extension Character {

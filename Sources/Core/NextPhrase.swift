@@ -7,7 +7,27 @@ enum NextPhrase {
     // can consume it without accepting or duplicating the next clause.
     private static let lines:[String:String] = {
         var links = [String:String]()
+        // Load the offline anthology once. Curated modern spellings take priority.
+        if let url = Bundle.main.url(forResource:"poetry",withExtension:"tsv"),
+           let data = try? String(contentsOf:url,encoding:.utf8) {
+            for row in data.split(separator:"\n") {
+                let fields = row.split(separator:"\t",maxSplits:1)
+                if fields.count == 2 { links[String(fields[0])] = String(fields[1]) }
+            }
+        }
         let passages = [
+            "北国风光，千里冰封，万里雪飘。望长城内外，惟余莽莽；大河上下，顿失滔滔",
+            "山舞银蛇，原驰蜡象，欲与天公试比高", "俱往矣，数风流人物，还看今朝",
+            "红军不怕远征难，万水千山只等闲。五岭逶迤腾细浪，乌蒙磅礴走泥丸。金沙水拍云崖暖，大渡桥横铁索寒。更喜岷山千里雪，三军过后尽开颜",
+            "不以物喜，不以己悲。居庙堂之高则忧其民，处江湖之远则忧其君",
+            "先天下之忧而忧，后天下之乐而乐", "醉翁之意不在酒，在乎山水之间也",
+            "天行健，君子以自强不息。地势坤，君子以厚德载物",
+            "长太息以掩涕兮，哀民生之多艰", "路漫漫其修远兮，吾将上下而求索",
+            "大江东去，浪淘尽，千古风流人物", "明月几时有，把酒问青天。不知天上宫阙，今夕是何年",
+            "人有悲欢离合，月有阴晴圆缺，此事古难全。但愿人长久，千里共婵娟",
+            "山不在高，有仙则名。水不在深，有龙则灵。斯是陋室，惟吾德馨",
+            "生当作人杰，死亦为鬼雄。至今思项羽，不肯过江东",
+            "人生自古谁无死，留取丹心照汗青", "两情若是久长时，又岂在朝朝暮暮",
             "白日依山尽，黄河入海流。欲穷千里目，更上一层楼",
             "床前明月光，疑是地上霜。举头望明月，低头思故乡",
             "春眠不觉晓，处处闻啼鸟。夜来风雨声，花落知多少",
@@ -54,9 +74,9 @@ enum NextPhrase {
             "辛苦你了，非常感谢", "收到消息，请回复", "有任何问题，随时联系我"
         ]
         for passage in passages {
-            let parts = passage.split(whereSeparator:{ $0 == "，" || $0 == "。" }).map(String.init)
-            for (i,pair) in zip(parts,parts.dropFirst()).enumerated() {
-                links[pair.0] = (i.isMultiple(of:2) ? "，":"。") + pair.1
+            let parts = passage.split(whereSeparator:{ !$0.isHan }).map(String.init)
+            for (mark,pair) in zip(passage.filter { !$0.isHan },zip(parts,parts.dropFirst())) {
+                links[pair.0] = String(mark) + pair.1
             }
         }
         return links
@@ -75,7 +95,7 @@ enum NextPhrase {
 
     static func suggestion(after text:String,left:String,options:Options,db:Lexicon,allowPersonal:Bool = true) -> String? {
         guard options.nextPhrase, !options.privateMode, !text.isEmpty, text.allSatisfy(\.isHan) else { return nil }
-        let context = String(((options.contextual ? left : "") + text).suffix(8))
+        let context = String(((options.contextual ? left : "") + text).suffix(15))
         // A complete line can be composed in one go, in parts or by initials.
         if context.count >= 3 {
             for n in stride(from:context.count,through:3,by:-1) {

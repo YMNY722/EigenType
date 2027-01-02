@@ -60,6 +60,7 @@ final class EigenTypeInputController: IMKInputController {
     private var raw = ""
     private var editedFrom: String?
     private var caret = 0
+    private var editingPinyin = false
     private var confirmed = [Piece]()
     // A conversion is one editing step, even when unconverted keys follow it.
     private var undoSegmentFirst = false
@@ -159,7 +160,7 @@ final class EigenTypeInputController: IMKInputController {
         positionRetry?.cancel()
         positionRetry = nil
         dismissContinuation()
-        raw = ""; editedFrom = nil; caret = 0; page = 0; selected = 0; expanded = false; navigated = false
+        raw = ""; editedFrom = nil; editingPinyin = false; caret = 0; page = 0; selected = 0; expanded = false; navigated = false
         filter = .normal
         undoSegmentFirst = false
         precedingWord = ""
@@ -232,6 +233,7 @@ final class EigenTypeInputController: IMKInputController {
             return
         }
         filter = kind
+        editingPinyin = false
         expanded = true; selected = 0; page = 0; requested = 32
         candidates = choices
         drawPanel()
@@ -265,12 +267,20 @@ final class EigenTypeInputController: IMKInputController {
     private func drawPanel(mark:Bool = false,replacement:NSRange? = nil,retry:Bool = false) {
         guard let target = client(), composing else { return }
         let spelling = ranker.preedit.isEmpty ? raw : ranker.preedit
-        if mark {
-            let display=MarkedPinyin(prefix:prefix,raw:raw,spelling:spelling,at:caret)
-            replacing = true
-            target.setMarkedText(display.text,selectionRange:NSRange(location:display.caret,length:0),
-                                 replacementRange:replacement ?? noRange)
-            replacing = false
+        var header = prefix + spelling
+        if mark || editingPinyin {
+            let display = MarkedPinyin(prefix:prefix,raw:raw,spelling:spelling,at:caret)
+            if editingPinyin {
+                // Some clients hide the inline caret. The guide never enters marked text.
+                header = display.text
+                header.insert("│",at:String.Index(utf16Offset:display.caret,in:header))
+            }
+            if mark {
+                replacing = true
+                target.setMarkedText(display.text,selectionRange:NSRange(location:display.caret,length:0),
+                                     replacementRange:replacement ?? noRange)
+                replacing = false
+            }
         }
         // A selection change leaves the marked range in place. Avoid synchronous
         // calls back into the host application for every arrow-key repeat.
@@ -293,7 +303,7 @@ final class EigenTypeInputController: IMKInputController {
                 if anchor == .zero { return }
             }
         }
-        CandidatePanel.shared.show(controller:self,caret:anchor,spelling:prefix+spelling,choices:visible,
+        CandidatePanel.shared.show(controller:self,caret:anchor,spelling:header,choices:visible,
              page:page,active:selected,more:hasMore,privacy:ranker.options.privateMode,expanded:expanded)
     }
     private func loadThrough(_ end:Int) {
@@ -301,9 +311,16 @@ final class EigenTypeInputController: IMKInputController {
         requested = max(requested + 25, end + 5)
         candidates = ranker.lookup(raw,previous:previous,limit:requested,filter:filter)
     }
+    private func leavePinyinEditing() {
+        editingPinyin = false
+        caret = raw.count
+        undoSegmentFirst = false
+        drawPanel(mark:true)
+    }
     func toggleGrid() {
         guard composing else { return }
         let absolute = page * size + selected
+        editingPinyin = false
         expanded.toggle()
         page = absolute / size
         selected = absolute % size
@@ -455,6 +472,7 @@ final class EigenTypeInputController: IMKInputController {
         let piece = Piece(text:value.text,code:String(raw.dropLast(rest.count)),selected:picked,
                           correctedCode:corrected)
         if !rest.isEmpty {
+            editingPinyin = false
             confirmed.append(piece); raw = rest; caret = rest.count
             undoSegmentFirst = true
             refresh()
@@ -477,6 +495,7 @@ final class EigenTypeInputController: IMKInputController {
         if raw.count >= 96 { flush(); lastConversion = nil }
         if !composing { readContext() }
         undoSegmentFirst = false
+        if caret < raw.count { rememberEdit() }
         raw.insert(c,at:raw.index(raw.startIndex,offsetBy:caret))
         caret += 1; refresh()
     }
@@ -565,7 +584,7 @@ final class EigenTypeInputController: IMKInputController {
         if key == 51, modifiers == [.shift], !composing, !romanMode,
            !flags.contains(.capsLock), !event.isARepeat, restoreConversion() { return true }
         lastConversion = nil
-        if composing && (key == 123 || key == 124) && modifiers == [.option] {
+        if composing && (key == 123 || key == 124) && (modifiers == [.option] || (editingPinyin && modifiers.isEmpty)) {
             undoSegmentFirst = false
             caret = min(raw.count,max(0,caret + (key == 123 ? -1 : 1)))
             drawPanel(mark:true)
@@ -610,6 +629,7 @@ final class EigenTypeInputController: IMKInputController {
                 return true
             case 49: choose(selected, explicit:expanded || navigated || selected != 0); return true
             case 53:
+                if editingPinyin { leavePinyinEditing(); return true }
                 if case .normal = filter {
                     if expanded { toggleGrid() } else { cancel() }
                 } else { refresh() }
@@ -623,10 +643,18 @@ final class EigenTypeInputController: IMKInputController {
                 if caret < raw.count { rememberEdit(); undoSegmentFirst = false; raw.remove(at:raw.index(raw.startIndex,offsetBy:caret)); refresh() }
                 return true
             case 125:
-                if expanded { navigate(columns) } else { toggleGrid() }
+                if editingPinyin { leavePinyinEditing() }
+                else if expanded { navigate(columns) }
+                else if !event.isARepeat { toggleGrid() }
                 return true
             case 126:
-                if expanded { navigate(-columns) } else { navigate(-1) }
+                if expanded { navigate(-columns) }
+                else if !event.isARepeat {
+                    if editingPinyin { leavePinyinEditing(); return true }
+                    editingPinyin = true
+                    undoSegmentFirst = false
+                    drawPanel(mark:true)
+                }
                 return true
             case 48: navigate(flags.contains(.shift) ? -1 : 1); return true
             case 116: turn(-1); return true

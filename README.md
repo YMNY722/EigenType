@@ -1,9 +1,9 @@
 <h1 align="center"><img src="docs/icon.png" width="48" height="48" alt=""> EigenType</h1>
 <p align="center"><strong>微博、抖音、知乎、B 站的热词，打简拼就能选。</strong><br>
-macOS 拼音输入法 · 个性化记忆 · 上下文纠错 · 离线可用</p>
+macOS 拼音输入法 · 记住常用表达 · 结合上下文纠错 · 离线输入数学符号</p>
 
 <p align="center">
-  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.9.0/EigenType-1.9.0-macOS-arm64.dmg"><strong>下载 EigenType 1.9.0</strong></a> ·
+  <a href="https://github.com/YMNY722/EigenType/releases/download/v1.9.3/EigenType-1.9.3-macOS-arm64.dmg"><strong>下载 EigenType 1.9.3</strong></a> ·
   <a href="docs/guide.md#云端新词">联网热词</a> ·
   <a href="#安装与升级">安装与升级</a> ·
   <a href="docs/guide.md">使用手册</a> ·
@@ -39,16 +39,17 @@ macOS 拼音输入法 · 个性化记忆 · 上下文纠错 · 离线可用</p>
 ## 试试这几个输入
 
 - **长句简拼**　`wshlcfm` → 晚上回来吃饭吗。全拼和简拼也能混用，`xiaorongsy` → 消融实验。
-- **[数学与常用符号](docs/guide.md#数学符号和希腊字母)**　`lambda` → λ。打 `baifenzhi` 按 2 选 %，打 `jiantou`、`xuhao` 按 ↓ 展开箭头或带圈序号。
-- **[上屏联想](docs/guide.md#上屏联想)**　确认「白日依山尽」后，按 Tab 接上「，黄河入海流」。继续打字即可忽略。
+- **改拼音**　按 ↑ 后用 ← → 移到错字母旁修改。按 ↓ 回到末尾，退格从最后一个字母开始删。再按 ↓ 才展开候选。
+- **[数学符号容错](docs/guide.md#数学符号和希腊字母)**　`lambda` → λ。少打一个字母的 `gama` 可选 γ，顺序打反的 `sgima` 可选 σ。短拼写重名时试试 `mathpi` → π。
+- **[上屏联想](docs/guide.md#上屏联想)**　确认「北国风光」，按两次 Tab 依次接上「，千里冰封」「，万里雪飘」。内置 6,000 多组唐诗宋词上下句。
 
 在[候选栏动画](docs/guide.md#候选栏动画与透明度)里试试轻滑、舒展、淡映和液态玻璃。液态玻璃有灵动、流光、柔雾、轻快四种风格。
 
 ## 安装与升级
 
-**首次安装**　[下载磁盘映像](https://github.com/YMNY722/EigenType/releases/download/v1.9.0/EigenType-1.9.0-macOS-arm64.dmg)并打开，双击 **EigenType** → **安装到这台 Mac**，从菜单栏切换到 EigenType。
+**首次安装**　[下载磁盘映像](https://github.com/YMNY722/EigenType/releases/download/v1.9.3/EigenType-1.9.3-macOS-arm64.dmg)并打开，双击 **EigenType** → **安装到这台 Mac**，从菜单栏切换到 EigenType。
 
-**旧用户无需卸载。** 在原来的 Mac 和 macOS 用户账户下，先切换到 ABC 或苹果拼音，退出旧版设置应用。打开新版磁盘映像里的 EigenType，点击 **更新到 1.9.0**。
+**旧用户直接更新，无需卸载或导出词库。** 在原来的 Mac 和 macOS 用户账户下，先切换到 ABC 或苹果拼音，退出旧版设置应用。打开新版磁盘映像里的 EigenType，点击 **更新到 1.9.3**。
 
 **升级保留个人词库。** 安装程序先备份已有记忆，再替换应用。备份失败会停止更新。个人词条、置顶、短码、选词偏好、误键习惯和联网开关继续沿用。热词缓存与个人词库分开保存。[备份与恢复说明](docs/guide.md#更新与移除)
 

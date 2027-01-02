@@ -31,7 +31,7 @@ if [[ ! -f .build/phonetics.db || ! -f .build/spellings.tsv || Tools/phonetics.p
   python3 Tools/phonetics.py
 fi
 cp .build/{supplement.db,phonetics.db,spellings.tsv} "$res/"
-cp .build/english.tsv Assets/{terms.txt,context.tsv} "$res/"
+cp .build/english.tsv Assets/{terms.txt,context.tsv,poetry.tsv} "$res/"
 clang -target "arm64-apple-macosx$MACOSX_DEPLOYMENT_TARGET" -ffile-prefix-map="$PWD=." -fobjc-arc -O2 -IVendor/include -c Sources/Input/Bridge.m -o .build/Bridge.o
 swiftc -target "arm64-apple-macosx$MACOSX_DEPLOYMENT_TARGET" -file-prefix-map "$PWD=." -O -whole-module-optimization -import-objc-header Sources/Input/Bridge.h Sources/Core/*.swift Sources/Input/*.swift .build/Bridge.o -LVendor/lib -lrime.1 -Xlinker -rpath -Xlinker @executable_path/../Frameworks -o "$app/MacOS/EigenTypeInput"
 codesign --force --sign - "$app/Frameworks/librime.1.dylib"
